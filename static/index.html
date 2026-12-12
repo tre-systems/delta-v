@@ -79,6 +79,7 @@
     })();
   </script>
   <link rel="stylesheet" href="/style.css">
+  <meta name="visit-config" content='{"token":"893eaee1dc1d46109119d2b54cdf023e","spa":false}' />
 </head>
 <body>
   <canvas id="gameCanvas" role="application" tabindex="-1" aria-label="Interactive tactical map: hex grid, ships, gravity, and movement. Open the Help button for keyboard and touch controls."></canvas>
@@ -200,8 +201,8 @@
         <a href="https://ko-fi.com/N4N31DPNUS" target="_blank" rel="noopener" class="menu-footer-link menu-online-only">Support</a>
         <details id="privacyNotice" class="menu-footer-disclosure">
           <summary>Privacy &amp; data</summary>
-          <p class="menu-note">To improve the game, optional reports link features used and errors to a random browser ID. Reports include browser details and a hashed network address and are kept for 30 days. Change your choice here anytime.</p>
-          <label class="menu-note"><input id="optionalReports" type="checkbox" /> <span id="reportsStatus">Share usage and error reports</span></label>
+          <p class="menu-note">To improve the game, optional reports link features used and errors to a random browser ID. Reports include browser details and a hashed network address and are kept for 30 days. The same choice lets Cloudflare measure visits and load times.</p>
+          <label class="menu-note"><input id="optionalReports" type="checkbox" /> <span id="reportsStatus">Share visits, usage and errors</span></label>
           <p class="menu-note">Online matches are counted and archived for replay separately. Chat is live-only by default.</p>
         </details>
       </div>
@@ -825,11 +826,5 @@
     </div>
 
     <script type="module" src="/client.js"></script>
-    <!-- Cloudflare Web Analytics: anonymous visit counts only. -->
-    <script
-      defer
-      src="https://static.cloudflareinsights.com/beacon.min.js"
-      data-cf-beacon='{"token": "893eaee1dc1d46109119d2b54cdf023e"}'
-    ></script>
 </body>
 </html>

@@ -130,11 +130,59 @@ export function reportChoice() {
 }
 
 let saveFailed = false;
+let visitTimer: number | undefined;
+let visitLoaded = false;
+
+function canCountVisit() {
+  return (
+    location.hostname === 'delta-v.tre.systems' &&
+    location.pathname === '/' &&
+    !navigator.webdriver &&
+    !saveFailed &&
+    reportChoice() === 'on'
+  );
+}
+
+function syncVisitCount() {
+  if (!canCountVisit()) {
+    window.clearTimeout(visitTimer);
+    visitTimer = undefined;
+    const script = document.getElementById('visit-counter');
+    if (script) {
+      // Removing the script cannot unregister its page-hide callbacks. Block
+      // late reports for this document without reloading an active game.
+      const policy = document.createElement('meta');
+      policy.httpEquiv = 'Content-Security-Policy';
+      policy.content = "connect-src 'self' wss://delta-v.tre.systems";
+      document.head.appendChild(policy);
+      script.remove();
+    }
+    return;
+  }
+  if (visitLoaded || visitTimer !== undefined) return;
+  visitTimer = window.setTimeout(() => {
+    visitTimer = undefined;
+    if (!canCountVisit()) return;
+    const config = document
+      .querySelector('meta[name="visit-config"]')
+      ?.getAttribute('content');
+    if (!config) return;
+    const script = document.createElement('script');
+    script.id = 'visit-counter';
+    script.src = 'https://static.cloudflareinsights.com/beacon.min.js';
+    script.referrerPolicy = 'no-referrer';
+    script.setAttribute('data-cf-beacon', config);
+    visitLoaded = true;
+    document.head.appendChild(script);
+  }, 8000);
+}
+
 export function installReportChoice() {
   const input = document.querySelector<HTMLInputElement>('#optionalReports');
   const status = document.getElementById('reportsStatus');
   if (!input || !status) return;
   const sync = () => {
+    syncVisitCount();
     const state = reportChoice();
     input.checked = !saveFailed && state === 'on';
     input.hidden = saveFailed || state === 'blocked';
@@ -142,7 +190,7 @@ export function installReportChoice() {
       ? 'Reports are off for this page. Your choice could not be saved.'
       : input.hidden
         ? 'Optional reports are off in this browser.'
-        : 'Share usage and error reports';
+        : 'Share visits, usage and errors';
   };
   input.addEventListener('change', () => {
     try {

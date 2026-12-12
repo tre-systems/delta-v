@@ -234,6 +234,7 @@ What the stack stores, from the client inward. Not a privacy policy, legal revie
 
 ### Client data flow
 
+- **Cloudflare Web Analytics** — the same opt-in enables visits and load timing on the production home page only. The browser checks again after eight seconds, with SPA tracking disabled. Withdrawing cancels the timer and blocks further Cloudflare Insights reports until a new page load. This does not affect WebSocket matches.
 - **`anonId`** — random UUID in `localStorage` under key `deltav_anon_id`, attached to opt-in client reporting payloads ([`src/client/telemetry.ts`](../src/client/telemetry.ts)).
 - **Player profile** — the lobby stores `{ playerKey, username, updatedAt }` in `localStorage['delta-v:player-profile']` so a returning browser keeps the same callsign and matchmaking identity. The lobby exposes a **Forget my callsign** control that removes this local profile, clears cached room tokens on the current device, and rotates the `deltav_anon_id` telemetry UUID for future client reporting.
 - **Session tokens** — room-scoped `playerToken`s are cached in `localStorage['delta-v:tokens']` for reconnect/join convenience. The cache is pruned to the most recent 8 entries and drops anything older than 24 hours.
