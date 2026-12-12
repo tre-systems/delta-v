@@ -2,6 +2,7 @@ import { handleMcpHttpRequest } from '@delta-v/mcp-adapter';
 import * as Sentry from '@sentry/cloudflare';
 import { asRoomCode } from '../shared/ids';
 import { normalizePlayerKey } from '../shared/player';
+import { recordClientAction } from './app-usage';
 import {
   extractBearerToken,
   isAgentTokenSecretSet,
@@ -649,6 +650,12 @@ const fetchHandler = async (
       if (payload && env.DB) {
         const ua = request.headers.get('user-agent');
         ctx.waitUntil(insertEvent(env.DB, payload, ipHash, ua));
+        if (
+          request.headers.get('DNT') !== '1' &&
+          request.headers.get('Sec-GPC') !== '1'
+        ) {
+          recordClientAction(env.APP_USAGE, payload);
+        }
       }
 
       return telemetryResponse;

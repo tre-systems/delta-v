@@ -6,6 +6,10 @@ routes = [
   { pattern = "delta-v.tre.systems", custom_domain = true }
 ]
 
+[[analytics_engine_datasets]]
+binding = "APP_USAGE"
+dataset = "app_usage"
+
 [build]
 command = "node esbuild.client.mjs"
 

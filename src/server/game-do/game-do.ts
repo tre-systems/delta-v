@@ -23,6 +23,7 @@ import {
   type Result,
 } from '../../shared/types/domain';
 import type { S2C } from '../../shared/types/protocol';
+import { recordMatchAction } from '../app-usage';
 import {
   isValidPlayerToken,
   type RoomConfig,
@@ -105,6 +106,7 @@ import {
 } from './telemetry';
 import { handleGameDoWebSocketClose, handleGameDoWebSocketMessage } from './ws';
 export interface Env {
+  APP_USAGE?: AnalyticsEngineDataset;
   ASSETS: Fetcher;
   GAME: DurableObjectNamespace;
   LIVE_REGISTRY?: DurableObjectNamespace;
@@ -863,6 +865,11 @@ export class GameDO extends DurableObject<Env> {
       const code = await this.getGameCode();
       const roomConfig = await this.getRoomConfig();
       this.deregisterLiveMatch(code);
+      recordMatchAction(
+        this.env.APP_USAGE,
+        'online_game_ended',
+        roomConfig?.agentSandbox,
+      );
       reportLifecycleEvent(
         { db: this.env.DB, waitUntil: (p) => this.waitUntil(p) },
         'game_ended',
@@ -1187,6 +1194,7 @@ export class GameDO extends DurableObject<Env> {
       publicVisible: !agentSandbox,
     });
     const gameId = await this.getLatestGameId();
+    recordMatchAction(this.env.APP_USAGE, 'online_game_started', agentSandbox);
     reportLifecycleEvent(
       { db: this.env.DB, waitUntil: (p) => this.waitUntil(p) },
       'game_started',

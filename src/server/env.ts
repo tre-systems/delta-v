@@ -3,6 +3,7 @@ export interface CreateRateLimiterBinding {
 }
 
 export interface Env {
+  APP_USAGE?: AnalyticsEngineDataset;
   ASSETS: Fetcher;
   GAME: DurableObjectNamespace;
   MATCHMAKER: DurableObjectNamespace;

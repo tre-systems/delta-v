@@ -26,6 +26,14 @@ What Delta-V emits today and how to use it for incidents and tuning. Complements
 | **Client**                      | `track()` → `POST /telemetry`, `reportError()` → `POST /error`                   | Implemented in `src/client/telemetry.ts`                               |
 | **Internal `GET /api/metrics`** | Auth-gated aggregate snapshot over D1 `events` + `match_archive`                 | Worker route (`Authorization: Bearer <INTERNAL_METRICS_TOKEN>`)        |
 
+## Antenna activity
+
+The private `app_usage` dataset receives fixed names with unit weight for
+selected tutorial, AI game, first-turn and replay actions, plus online match
+starts and ends outside agent sandboxes. Online matches can include bots.
+These are independent actions, not distinct players. No report properties,
+identifiers or room details are copied. Client counts respect DNT and GPC.
+
 ## D1 `events` schema (summary)
 
 From `migrations/0001_create_events.sql`:
