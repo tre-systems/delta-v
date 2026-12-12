@@ -32,7 +32,7 @@ The private `app_usage` dataset receives fixed names with unit weight for
 selected tutorial, AI game, first-turn and replay actions, plus online match
 starts and ends outside agent sandboxes. Online matches can include bots.
 These are independent actions, not distinct players. No report properties,
-identifiers or room details are copied. Client counts respect DNT and GPC.
+identifiers or room details are copied. Client usage and error reports require opt-in under Privacy & data and respect DNT and GPC. Server room counts are independent.
 
 ## D1 `events` schema (summary)
 

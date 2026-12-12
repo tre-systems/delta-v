@@ -111,11 +111,65 @@ const resolveAnonId = (): string => {
   return cachedAnonId;
 };
 
+const REPORTS_KEY = 'delta-v:optional-reports';
+
+export function reportChoice() {
+  if (
+    typeof navigator !== 'undefined' &&
+    (navigator.doNotTrack === '1' ||
+      ('globalPrivacyControl' in navigator && navigator.globalPrivacyControl))
+  )
+    return 'blocked';
+  try {
+    const storage = telemetryRuntime.getStorage();
+    if (!storage) return 'blocked';
+    return storage.getItem(REPORTS_KEY) === 'yes' ? 'on' : 'off';
+  } catch {
+    return 'blocked';
+  }
+}
+
+let saveFailed = false;
+export function installReportChoice() {
+  const input = document.querySelector<HTMLInputElement>('#optionalReports');
+  const status = document.getElementById('reportsStatus');
+  if (!input || !status) return;
+  const sync = () => {
+    const state = reportChoice();
+    input.checked = !saveFailed && state === 'on';
+    input.hidden = saveFailed || state === 'blocked';
+    status.textContent = saveFailed
+      ? 'Reports are off for this page. Your choice could not be saved.'
+      : input.hidden
+        ? 'Optional reports are off in this browser.'
+        : 'Share usage and error reports';
+  };
+  input.addEventListener('change', () => {
+    try {
+      if (reportChoice() !== 'blocked') {
+        telemetryRuntime
+          .getStorage()
+          ?.setItem(REPORTS_KEY, input.checked ? 'yes' : 'no');
+        if (!input.checked) rotateAnonId();
+      }
+    } catch {
+      saveFailed = true;
+    }
+    sync();
+  });
+  for (const name of ['storage', 'focus', 'pageshow'])
+    window.addEventListener(name, sync);
+  sync();
+}
+
 const post = (path: string, body: Record<string, unknown>): void => {
   try {
+    if (saveFailed || reportChoice() !== 'on') return;
     telemetryRuntime
       .fetchImpl(path, {
         method: 'POST',
+        credentials: 'omit',
+        referrerPolicy: 'origin',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           ...body,
@@ -154,10 +208,16 @@ export const reportError = (
   error: string,
   context?: Record<string, unknown>,
 ): void => {
+  if (saveFailed || reportChoice() !== 'on') return;
   post('/error', {
     error,
     ...context,
-    url: telemetryRuntime.getLocationHref(),
+    url: telemetryRuntime
+      .getLocationHref()
+      .split(/[?#]/, 1)[0]
+      ?.split('/')
+      .slice(0, 3)
+      .join('/'),
     ua: telemetryRuntime.getUserAgent(),
   });
 };

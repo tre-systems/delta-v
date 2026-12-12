@@ -10,6 +10,7 @@ import { installPwaInstallPrompt } from './pwa-install';
 import {
   configureTelemetryRuntime,
   installGlobalErrorHandlers,
+  installReportChoice,
 } from './telemetry';
 import { installViewportSizing } from './viewport';
 import { getWebLocalStorage } from './web-local-storage';
@@ -35,6 +36,7 @@ try {
     },
     createUuid: () => crypto.randomUUID(),
   });
+  installReportChoice();
   installGlobalErrorHandlers();
   installViewportSizing();
   installMenuAtmosphere();

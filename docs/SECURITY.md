@@ -234,7 +234,7 @@ What the stack stores, from the client inward. Not a privacy policy, legal revie
 
 ### Client data flow
 
-- **`anonId`** — random UUID in `localStorage` under key `deltav_anon_id`, attached to client reporting payloads ([`src/client/telemetry.ts`](../src/client/telemetry.ts)).
+- **`anonId`** — random UUID in `localStorage` under key `deltav_anon_id`, attached to opt-in client reporting payloads ([`src/client/telemetry.ts`](../src/client/telemetry.ts)).
 - **Player profile** — the lobby stores `{ playerKey, username, updatedAt }` in `localStorage['delta-v:player-profile']` so a returning browser keeps the same callsign and matchmaking identity. The lobby exposes a **Forget my callsign** control that removes this local profile, clears cached room tokens on the current device, and rotates the `deltav_anon_id` telemetry UUID for future client reporting.
 - **Session tokens** — room-scoped `playerToken`s are cached in `localStorage['delta-v:tokens']` for reconnect/join convenience. The cache is pruned to the most recent 8 entries and drops anything older than 24 hours.
 - **`reportError()`** — sends `error`, caller-supplied `context`, `url`, and `ua`.
@@ -261,7 +261,7 @@ What the stack stores, from the client inward. Not a privacy policy, legal revie
 ### Operational note
 
 - Access to logs, D1 query surfaces, and R2 archives is restricted to trusted maintainers.
-- The product ships a short in-app operational disclosure describing anonymous diagnostics and completed-match archives. That is not a substitute for legal review.
+- Privacy & data separates opt-in browser reports (off by default, blocked by DNT and GPC) from server match counts and archives. That is not a substitute for legal review.
 
 ## Operational References
 

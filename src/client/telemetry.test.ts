@@ -77,6 +77,29 @@ afterEach(() => {
 });
 
 describe('telemetry runtime injection', () => {
+  it('requires a choice before sending linked reports or creating an ID', () => {
+    const storage = mockStorage();
+    const fetchImpl = vi.fn<typeof fetch>();
+    configureTelemetryRuntime({
+      getStorage: () => storage,
+      fetchImpl,
+      getLocationHref: () => 'https://delta-v.test',
+    });
+    track('tutorial_started');
+    reportError('test');
+    storage.setItem('delta-v:optional-reports', 'yes');
+    try {
+      vi.stubGlobal('navigator', { globalPrivacyControl: true });
+      track('tutorial_started');
+      vi.stubGlobal('navigator', { doNotTrack: '1' });
+      track('tutorial_started');
+      expect(fetchImpl).not.toHaveBeenCalled();
+      expect(storage.getItem('deltav_anon_id')).toBeNull();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it('uses the configured fetch implementation for track', async () => {
     const fetchImpl = vi
       .fn<typeof fetch>()
@@ -84,7 +107,11 @@ describe('telemetry runtime injection', () => {
 
     configureTelemetryRuntime({
       fetchImpl,
-      getStorage: () => mockStorage({ deltav_anon_id: 'anon-1' }),
+      getStorage: () =>
+        mockStorage({
+          'delta-v:optional-reports': 'yes',
+          deltav_anon_id: 'anon-1',
+        }),
       createUuid: () => 'anon-1',
       getLocationHref: () => 'https://delta-v.test/game/ABCDE',
       getUserAgent: () => 'test-agent',
@@ -110,7 +137,11 @@ describe('telemetry runtime injection', () => {
 
     configureTelemetryRuntime({
       fetchImpl,
-      getStorage: () => mockStorage({ deltav_anon_id: 'anon-2' }),
+      getStorage: () =>
+        mockStorage({
+          'delta-v:optional-reports': 'yes',
+          deltav_anon_id: 'anon-2',
+        }),
       createUuid: () => 'anon-2',
       getLocationHref: () => 'https://delta-v.test/replay/XYZ',
       getUserAgent: () => 'test-browser',
@@ -129,14 +160,17 @@ describe('telemetry runtime injection', () => {
     expect(body).toMatchObject({
       error: 'boom',
       type: 'fatal',
-      url: 'https://delta-v.test/replay/XYZ',
+      url: 'https://delta-v.test',
       ua: 'test-browser',
       anonId: 'anon-2',
     });
   });
 
   it('rotates the anonymous ID for the next telemetry event', async () => {
-    const storage = mockStorage({ deltav_anon_id: 'anon-before' });
+    const storage = mockStorage({
+      'delta-v:optional-reports': 'yes',
+      deltav_anon_id: 'anon-before',
+    });
     const fetchImpl = vi
       .fn<typeof fetch>()
       .mockResolvedValue(new Response(null, { status: 204 }));
