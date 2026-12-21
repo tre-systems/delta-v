@@ -684,6 +684,9 @@ export const processCombat = (
       continue;
     }
 
+    const effectiveRemaining = Math.min(remainingStrength, liveStrength);
+    group.maxStrength = group.allocatedStrength + effectiveRemaining;
+
     committedTargets.add(targetKey);
 
     if (targetType === 'ordnance') {
@@ -716,7 +719,7 @@ export const processCombat = (
       activeAttackers,
       map,
       group.targetHexKey,
-      remainingStrength,
+      effectiveRemaining,
     );
     if ('error' in validated) return validated;
 

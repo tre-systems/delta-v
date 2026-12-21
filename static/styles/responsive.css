@@ -101,6 +101,10 @@
   .game-log.mobile-expanded {
     left: var(--hud-edge-left);
     right: var(--hud-edge-right);
+    bottom: max(
+      calc(6.9rem + var(--safe-bottom)),
+      calc(var(--hud-bottom-offset) + 2.45rem)
+    );
     width: auto;
     max-width: none;
     max-height: min(50vh, 320px);
@@ -135,11 +139,15 @@
   .tutorial-tip,
   body.game-log-expanded .tutorial-tip {
     top: auto;
-    left: 50%;
-    right: auto;
-    bottom: calc(var(--hud-bottom-offset) + 0.7rem);
-    width: min(420px, calc(100vw - 2rem));
-    transform: translateX(-50%);
+    left: 0;
+    right: 0;
+    margin-inline: auto;
+    bottom: max(
+      calc(6.9rem + var(--safe-bottom)),
+      calc(var(--hud-bottom-offset) + 2.45rem)
+    );
+    width: min(380px, calc(100vw - 2rem));
+    transform: none;
   }
 
   #phaseAlert {
@@ -278,15 +286,28 @@
     grid-template-areas: 'name fuel';
   }
 
+  .hud-zoom-controls {
+    top: calc(var(--hud-top-offset) + 0.45rem);
+    bottom: auto;
+  }
+
   .game-log,
   .help-btn,
-  .sound-btn {
+  .sound-btn,
+  .hud-zoom-btn {
     border-color: rgba(122, 215, 255, 0.12);
     background:
       linear-gradient(180deg, rgba(9, 17, 31, 0.74), rgba(5, 10, 19, 0.62));
     box-shadow:
       0 10px 24px rgba(0, 0, 0, 0.15),
       inset 0 1px 0 rgba(255, 255, 255, 0.03);
+  }
+}
+
+@media (max-width: 640px) {
+  .tutorial-tip,
+  body.game-log-expanded .tutorial-tip {
+    width: calc(100vw - 1.5rem);
   }
 }
 
@@ -299,7 +320,10 @@
     top: auto;
     left: 50%;
     right: auto;
-    bottom: calc(var(--hud-bottom-offset) + 0.25rem);
+    bottom: max(
+      calc(6.9rem + var(--safe-bottom)),
+      calc(var(--hud-bottom-offset) + 2.35rem)
+    );
     width: calc(100vw - 1rem);
     padding: 0.65rem 0.75rem;
     border-radius: 14px;
@@ -595,7 +619,10 @@
     top: auto;
     left: 50%;
     right: auto;
-    bottom: calc(var(--hud-bottom-offset) + 0.4rem);
+    bottom: max(
+      calc(6.9rem + var(--safe-bottom)),
+      calc(var(--hud-bottom-offset) + 2.35rem)
+    );
     transform: translateX(-50%);
   }
 }

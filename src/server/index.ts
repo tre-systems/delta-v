@@ -218,27 +218,8 @@ const STATIC_PATH_REWRITES: Record<string, string> = {
   '/apple-touch-icon.png': '/icons/apple-touch-icon.png',
 };
 
-const isLoopbackAddress = (value: string | null): boolean => {
-  if (!value) {
-    return false;
-  }
-
-  return (
-    value === '127.0.0.1' ||
-    value === 'localhost' ||
-    value === '::1' ||
-    value === '::ffff:127.0.0.1'
-  );
-};
-
-const isLoopbackRequest = (request: Request): boolean => {
-  const url = new URL(request.url);
-
-  return isLoopbackAddress(url.hostname);
-};
-
-const shouldBypassIpRateLimits = (request: Request, env: Env): boolean =>
-  env.DEV_MODE === '1' || isLoopbackRequest(request);
+const shouldBypassIpRateLimits = (_request: Request, env: Env): boolean =>
+  env.DEV_MODE === '1';
 
 const isProbeRateLimited = async (
   request: Request,
@@ -531,6 +512,17 @@ const fetchHandler = async (
     }
 
     if (quickMatchTicketMatch && request.method === 'DELETE') {
+      if (
+        await isProbeRateLimited(
+          request,
+          env,
+          joinProbeRateMap,
+          JOIN_PROBE_LIMIT,
+          JOIN_PROBE_WINDOW_MS,
+        )
+      ) {
+        return tooManyRequests();
+      }
       return env.MATCHMAKER.get(env.MATCHMAKER.idFromName('global')).fetch(
         new Request(
           `https://matchmaker.internal/ticket/${quickMatchTicketMatch[1]}`,

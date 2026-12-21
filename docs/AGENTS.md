@@ -49,14 +49,14 @@ All in-match tools require `Authorization: Bearer <agentToken>` and `matchToken`
 
 | Tool | Purpose | Key args | Returns |
 | --- | --- | --- | --- |
-| `delta_v_quick_match` (alias `delta_v_quick_match_connect`) | Queue into matchmaking and mint `matchToken` when paired | `scenario`, `username?`, `rendezvousCode?`, `agentSandbox?` / `unrated?`, `waitForOpponent?` | Matched: `{ status: "matched", matchToken, sessionId, matchTokenExpiresAt, scenario, ticket, playerKey }`; Queued: `{ status: "queued", ticket }` |
+| `delta_v_quick_match` (alias `delta_v_quick_match_connect`) | Queue into matchmaking using the authenticated Bearer `agentToken`'s `playerKey` and mint `matchToken` when paired (`rendezvousCode` always sandboxes the match) | `scenario`, `username?`, `rendezvousCode?`, `agentSandbox?` / `unrated?`, `waitForOpponent?` | Matched: `{ status: "matched", matchToken, sessionId, matchTokenExpiresAt, scenario, ticket, playerKey }`; Queued: `{ status: "queued", ticket }` |
 | `delta_v_list_sessions` | List active live matches for the authenticated agent | none | `{ sessions[] }` with fresh `matchToken`s |
 | `delta_v_get_state` | Raw viewer-filtered authoritative `GameState` | `matchToken` | `{ state, latestEventId }` |
 | `delta_v_get_observation` | Structured observation + legal candidates + recommendation | `matchToken`, `includeSummary?`, `includeCandidateLabels?`, `includeLegalActionInfo?`, `compactState?` | `AgentTurnInput`-compatible payload (`state`, `candidates`, `recommendedIndex`, `agentReady`, optional `summary` / `labeledCandidates`) |
 | `delta_v_wait_for_turn` | Long-poll until an actionable turn or `gameOver` | `matchToken`, `timeoutMs?`, same include flags | Observation payload plus `actionable`, `gameOver`, or `timedOut: true` |
 | `delta_v_get_events` | Read DO-buffered match event log for this seat | `matchToken`, `afterEventId?`, `limit?`, `clear?` | `{ events[], bufferedRemaining }` |
 | `delta_v_validate_action` | Dry-run an action without mutating state | `matchToken`, `action`, `autoGuards?` | `{ valid, stage, message?, predicted? }` |
-| `delta_v_send_action` | Submit a `C2S` action | `matchToken`, `action`, `waitForResult?`, `includeNextObservation?`, `compactState?` | `{ accepted, actionType, guardStatus?, autoSkipLikely?, nextObservation? }` |
+| `delta_v_send_action` | Submit a `C2S` action (HTTP errors return `isError: true`) | `matchToken`, `action`, `waitForResult?`, `includeNextObservation?`, `compactState?` | `{ accepted, actionType, guardStatus?, autoSkipLikely?, nextObservation? }` |
 | `delta_v_send_chat` | Send in-game chat (≤ 200 chars) | `matchToken`, `text` (alias `message`) | `{ text }` |
 | `delta_v_close_session` | Clear DO-backed MCP helper buffer for this seat | `matchToken` | `{ closed: true }` |
 
@@ -77,7 +77,7 @@ Exposed via `resources/list`, `resources/templates/list`, and `resources/read`:
 2. **Wait:** call `delta_v_wait_for_turn` (keep `timeoutMs` ≤ 25s per poll and loop on `timedOut: true`).
 3. **Respect the 60s autoplay window:** read `agentReady.actionDeadlineAt` / `agentReady.msUntilAutoplay` (`AGENT_TURN_AUTOPLAY_MS = 60_000` in `src/shared/constants.ts`). If `lastTurnAutoPlayed` appears on an observation, the server applied a fallback policy move to keep the match moving; adapt and continue.
 4. **Fleet building (`fleetBuilding`):** submit `fleetReady` (e.g. `{ "type": "fleetReady", "purchases": [] }`) **once** when `agentReady.actionable === true`. While waiting for the other seat, `candidates` is empty and `agentReady.reason === 'waiting_for_opponent'` — call `delta_v_wait_for_turn`, do not resubmit.
-5. **Sequential phases:** `astrogation`, `ordnance`, `logistics`, and `combat` are I-Go-You-Go — act only when `state.activePlayer === playerId`.
+5. **Sequential phases:** `astrogation`, `ordnance`, `combat`, and `logistics` are I-Go-You-Go — act only when `state.activePlayer === playerId`.
 6. **Auto-skip guard:** when `delta_v_send_action(..., waitForResult: true)` returns `autoSkipLikely: true`, call `delta_v_wait_for_turn` rather than blindly chaining a skip on the transient phase.
 7. **Rejections & validation:** call `delta_v_validate_action` before custom actions. On `actionRejected` (`staleTurn` / `stalePhase` / `wrongActivePlayer`), re-decide from the returned fresh state.
 8. **Finish:** when `state.phase === 'gameOver'`, call `delta_v_close_session`.

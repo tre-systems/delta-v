@@ -140,7 +140,7 @@ const scoreCombatFleetPlan = (
   }
 
   if (torchCount === 1 && combatHullCount >= 5) {
-    score += difficulty === 'hard' ? 320 : 560;
+    score += difficulty === 'hard' ? 600 : 560;
   } else if (torchCount > 0 && combatHullCount <= 2) {
     score -= 120;
   }
@@ -377,9 +377,7 @@ export const buildAIFleetPurchases = (
             return difficulty === 'normal'
               ? remainingCredits >= 800
                 ? 3
-                : remainingCredits >= 500
-                  ? 1
-                  : 1
+                : 1
               : 6;
           case 'packet':
             return 0;

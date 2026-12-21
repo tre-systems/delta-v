@@ -219,7 +219,6 @@ const handleSpectatorSocketMessage = async (
     return;
   }
 
-  await deps.touchInactivity();
   deps.send(ws, { type: 'pong', t: msg.t });
 };
 

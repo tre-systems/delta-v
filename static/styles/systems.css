@@ -200,9 +200,20 @@
 
 /* Logistics Transfer Panel */
 .transfer-panel {
-  padding: 0.375rem 0.625rem;
-  max-height: min(11.25rem, 35vh);
+  position: fixed;
+  left: 50%;
+  bottom: calc(var(--hud-bottom-offset) + 3.75rem);
+  transform: translateX(-50%);
+  width: min(460px, calc(100vw - 1.5rem));
+  padding: 0.625rem 0.75rem;
+  max-height: min(26rem, calc(100dvh - var(--hud-top-offset) - var(--hud-bottom-offset) - 5.5rem));
   overflow-y: auto;
+  z-index: 22;
+  background: rgba(8, 16, 30, 0.96);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow-soft);
+  backdrop-filter: blur(18px);
 }
 .transfer-pair {
   background: rgba(255, 255, 255, 0.03);

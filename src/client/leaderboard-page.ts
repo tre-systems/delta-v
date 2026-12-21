@@ -1,4 +1,5 @@
 import { byId, clearHTML, el } from './dom';
+import { track } from './telemetry';
 
 interface LeaderboardRow {
   username: string;
@@ -13,15 +14,6 @@ interface LeaderboardRow {
 interface LeaderboardResponse {
   entries: LeaderboardRow[];
 }
-
-const track = (event: string, props: Record<string, unknown> = {}): void => {
-  fetch('/telemetry', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ event, ...props }),
-    keepalive: true,
-  }).catch(() => {});
-};
 
 const renderRow = (entry: LeaderboardRow, rank: number): HTMLElement => {
   const userCell = el('td', { class: 'username-cell' }, entry.username);

@@ -21,7 +21,7 @@ import type {
 } from '../../shared/agent/types';
 import { filterStateForPlayer } from '../../shared/engine/game-engine';
 import { isPlayerToken, type PlayerToken } from '../../shared/ids';
-import { validateClientMessage } from '../../shared/protocol';
+import { sanitizeChatText, validateClientMessage } from '../../shared/protocol';
 import {
   ErrorCode,
   type GameState,
@@ -84,6 +84,8 @@ export interface McpRequestDeps {
   consumeLastTurnAutoPlayNotice: (
     playerId: PlayerId,
   ) => LastTurnAutoPlayed | null;
+  /** Optional per-DO mutex for mutating state transitions. */
+  serializeStateMutation?: <T>(fn: () => Promise<T>) => Promise<T>;
 }
 
 interface SessionSummaryResponse {
@@ -493,6 +495,8 @@ const handleWaitRequest = async (
           ok: true,
           actionable: false,
           gameOver: true,
+          winner: view.state.outcome?.winner ?? null,
+          outcome: view.state.outcome ?? null,
           state: view.filtered,
         });
       }
@@ -811,17 +815,17 @@ const handleActionRequest = async (
     );
   }
 
-  const outcome: DispatchOutcome = await dispatchGameStateActionForHttp(
-    playerId,
-    action,
-    {
+  const runAction = () =>
+    dispatchGameStateActionForHttp(playerId, action, {
       getCurrentGameState: deps.getCurrentGameState,
       getGameCode: deps.getGameCode,
       reportEngineError: deps.reportEngineError,
       handlers: deps.handlers,
       idempotencyCache: deps.idempotencyCache,
-    },
-  );
+    });
+  const outcome: DispatchOutcome = deps.serializeStateMutation
+    ? await deps.serializeStateMutation(runAction)
+    : await runAction();
 
   await deps.touchInactivity();
 
@@ -1071,7 +1075,7 @@ const handleChatRequest = async (
     return error(400, 'Invalid JSON body');
   }
   if (typeof body.text !== 'string') return error(400, 'text is required');
-  const text = body.text.trim();
+  const text = sanitizeChatText(body.text);
   if (text.length === 0 || text.length > 200) {
     return error(400, 'text must be 1-200 characters');
   }

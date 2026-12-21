@@ -39,7 +39,7 @@ const SCENARIOS_INTERNAL = {
         ships: [
           {
             type: 'corvette',
-            position: { q: -7, r: 7 },
+            position: getBodyOffset('Venus', 2, 0),
             velocity: { dq: 0, dr: 0 },
           },
         ],

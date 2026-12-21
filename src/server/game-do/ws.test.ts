@@ -152,7 +152,7 @@ describe('handleGameDoWebSocketMessage', () => {
       JSON.stringify({ type: 'ping', t: 42 }),
     );
 
-    expect(touchInactivity).toHaveBeenCalledTimes(1);
+    expect(touchInactivity).not.toHaveBeenCalled();
     expect(send).toHaveBeenCalledWith(
       expect.anything(),
       expect.objectContaining({ type: 'pong', t: 42 }),

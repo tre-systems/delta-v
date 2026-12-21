@@ -237,7 +237,6 @@ export const autoJoinFromUrl = (
   joinGame: (code: string, playerToken: string | null) => void,
   spectateGame: (code: string) => void,
   viewArchivedReplay: (code: string, gameId: string) => void,
-  _resumeLocalGame: (() => boolean) | undefined,
   setMenuState: () => void,
 ): void => {
   const urlParams = new URLSearchParams(window.location.search);
@@ -316,7 +315,6 @@ export const setupClientRuntime = ({
   interactions,
   updateTooltip,
   onUpdateSoundButton,
-  resumeLocalGame,
   setMenuState,
 }: SetupClientRuntimeInput): (() => void) => {
   renderer.setMap(map);
@@ -372,7 +370,6 @@ export const setupClientRuntime = ({
       interactions.showToast(TOAST.spectator.urlWatchOnly, 'info');
     },
     (code, gameId) => interactions.viewArchivedReplay(code, gameId),
-    resumeLocalGame,
     setMenuState,
   );
 

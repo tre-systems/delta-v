@@ -1,8 +1,10 @@
 // Composes candidates, legal-action metadata, and prose summary into the
 // canonical AgentTurnInput sent to every external agent.
 
+import { isPlanetaryDefenseEnabled } from '../engine/util';
 import { HEX_DIRECTIONS } from '../hex';
 import { buildSolarSystemMap } from '../map-data';
+import { detectOrbit, predictDestination } from '../movement';
 import type { GameState, PlayerId, SolarSystemMap } from '../types/domain';
 import type { C2S } from '../types/protocol';
 import { labelCandidates } from './candidate-labels';
@@ -40,13 +42,41 @@ export const buildStateSummary = (
   );
   const targetLabel = player.targetBody ? player.targetBody : '—';
   const homeLabel = player.homeBody ? player.homeBody : '—';
-  lines.push(`Objective: target=${targetLabel}, home=${homeLabel}`);
+  const extraObjParts: string[] = [];
+  if (typeof player.credits === 'number' && state.phase === 'fleetBuilding') {
+    extraObjParts.push(`credits=${player.credits} MC`);
+  }
+  if (player.visitedBodies && player.visitedBodies.length > 0) {
+    extraObjParts.push(`visited=[${player.visitedBodies.join(', ')}]`);
+  }
+  const extraObj =
+    extraObjParts.length > 0 ? `, ${extraObjParts.join(', ')}` : '';
+  lines.push(`Objective: target=${targetLabel}, home=${homeLabel}${extraObj}`);
+
+  if (isPlanetaryDefenseEnabled(state)) {
+    const activeEnemyBases = state.players[opponentId].bases.filter(
+      (key) => !state.destroyedBases.includes(key),
+    );
+    if (activeEnemyBases.length > 0) {
+      lines.push(
+        `Enemy base defense hexes (2:1 auto-fire): ${activeEnemyBases.join(', ')}`,
+      );
+    }
+  }
 
   lines.push('');
   lines.push('YOUR SHIPS:');
   for (const ship of state.ships) {
     if (ship.owner !== playerId) continue;
-    lines.push(`  ${describeShip(ship, bodies)}`);
+    const orbitBody =
+      ship.lifecycle === 'active' ? detectOrbit(ship, map) : null;
+    const orbitHint =
+      orbitBody !== null
+        ? ship.fuel > 0 && ship.damage.disabledTurns === 0
+          ? ` [in ${orbitBody} orbit, can land]`
+          : ` [in ${orbitBody} orbit]`
+        : '';
+    lines.push(`  ${describeShip(ship, bodies)}${orbitHint}`);
   }
 
   lines.push('');
@@ -63,8 +93,9 @@ export const buildStateSummary = (
     for (const ord of state.ordnance) {
       if (ord.lifecycle === 'destroyed') continue;
       const owner = ord.owner === playerId ? 'yours' : 'enemy';
+      const next = predictDestination(ord);
       lines.push(
-        `  ${ord.type} (${owner}), ${describePosition(ord.position, bodies)}, ${ord.turnsRemaining}T left`,
+        `  ${ord.type} (${owner}), ${describePosition(ord.position, bodies)}, v=(${ord.velocity.dq},${ord.velocity.dr}) -> (${next.q},${next.r}), ${ord.turnsRemaining}T left`,
       );
     }
   }

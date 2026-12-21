@@ -149,6 +149,8 @@ export const buildHudChromeInputFromViewModel = (
     selectedShipInOrbit: hud.selectedShipInOrbit,
     selectedShipLandingBody: hud.selectedShipLandingBody,
     selectedShipLandingSet: hud.selectedShipLandingSet,
+    selectedShipOverloadEligible: hud.selectedShipOverloadEligible,
+    selectedShipOverloadSet: hud.selectedShipOverloadSet,
     allShipsAcknowledged: hud.allShipsAcknowledged,
     multipleShipsAlive: hud.multipleShipsAlive,
     hasSelection: hud.selectedId !== null,
@@ -271,17 +273,9 @@ export const createHudController = (deps: HudControllerDeps) => {
             return hexEqual(s.position, hoverHex);
           })
         : [];
-      const ship =
-        shipsAtHex[0] ??
-        getTooltipShip(
-          gameState,
-          deps.getClientState(),
-          deps.getPlayerId(),
-          hoverHex,
-        );
 
       let html: string | null = null;
-      if (ship && gameState) {
+      if (shipsAtHex.length > 0 && gameState) {
         html = shipsAtHex
           .map((s) =>
             buildShipTooltipHtml(

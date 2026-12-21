@@ -56,7 +56,11 @@ import {
 import type { Env } from '../env';
 import { handleLeaderboardQuery } from '../leaderboard/query-route';
 import { handleLiveMatchesList } from '../matches-list';
-import { hashIp, logSampledOperationalEvent } from '../reporting';
+import {
+  checkWindowedRateLimit,
+  hashIp,
+  logSampledOperationalEvent,
+} from '../reporting';
 import { readBoundedText } from '../request-body';
 import { queueRemoteMatch } from './quick-match';
 
@@ -616,18 +620,23 @@ export const buildMcpServer = (
       return authRequired();
     }
     const authenticatedAgent = agentIdentity as AgentIdentity;
-    const playerKey =
-      args.playerKey ??
-      authenticatedAgent.payload.playerKey ??
-      `agent_remote_${crypto.randomUUID().replace(/-/g, '').slice(0, 12)}`;
+    if (
+      args.playerKey !== undefined &&
+      args.playerKey !== authenticatedAgent.payload.playerKey
+    ) {
+      return fail(
+        'playerKey does not match the authenticated Bearer agentToken. Omit playerKey to use your authenticated identity.',
+      );
+    }
+    const playerKey = authenticatedAgent.payload.playerKey;
     const username =
       args.username ??
       (authenticatedAgent.payload.playerKey ?? 'agent').slice(0, 20);
-    const verifiedLeaderboardAgent = Boolean(
-      playerKey.startsWith('agent_') &&
-        authenticatedAgent.payload.playerKey === playerKey,
-    );
-    const agentSandbox = args.agentSandbox === true || args.unrated === true;
+    const verifiedLeaderboardAgent = playerKey.startsWith('agent_');
+    const agentSandbox =
+      args.agentSandbox === true ||
+      args.unrated === true ||
+      Boolean(args.rendezvousCode);
     const matched = await queueRemoteMatch(env, {
       scenario: args.scenario ?? 'duel',
       rendezvousCode: args.rendezvousCode,
@@ -864,7 +873,19 @@ export const buildMcpServer = (
       });
       const body = (await response.json()) as JsonRecord;
       if (!response.ok) {
-        return ok(`send_action failed for ${target.code}.`, body);
+        const message =
+          typeof body.message === 'string'
+            ? body.message
+            : typeof body.error === 'string'
+              ? body.error
+              : `HTTP ${response.status}`;
+        return {
+          ...ok(
+            `Action ${args.action.type} on ${target.code} failed: ${message}`,
+            body,
+          ),
+          isError: true,
+        };
       }
       const accepted = body.accepted === true ? 'accepted' : 'not accepted';
       return ok(
@@ -1015,26 +1036,6 @@ const resolveAgentIdentity = async (
   };
 };
 
-const isMcpRateLimitedInMemory = (key: string, limit: number): boolean => {
-  const now = Date.now();
-  if (mcpRateLimitMap.size > MCP_RATE_LIMIT_MAP_MAX_KEYS) {
-    for (const [currentKey, value] of mcpRateLimitMap) {
-      if (now - value.windowStart >= MCP_RATE_LIMIT_WINDOW_MS) {
-        mcpRateLimitMap.delete(currentKey);
-      }
-    }
-  }
-
-  const existing = mcpRateLimitMap.get(key);
-  if (!existing || now - existing.windowStart >= MCP_RATE_LIMIT_WINDOW_MS) {
-    mcpRateLimitMap.set(key, { count: 1, windowStart: now });
-    return false;
-  }
-
-  existing.count += 1;
-  return existing.count > limit;
-};
-
 const mcpRateLimitResponse = (): Response =>
   Response.json(
     {
@@ -1050,16 +1051,25 @@ const mcpRateLimitResponse = (): Response =>
 const enforceMcpRateLimit = async (
   env: Env,
   request: Request,
+  verifiedIdentity: AgentIdentity | null,
 ): Promise<Response | null> => {
   if (env.DEV_MODE === '1') {
     return null;
   }
-  const bearer = extractBearerToken(request.headers.get('Authorization'));
-  const limit = bearer ? MCP_RATE_LIMIT : MCP_RATE_LIMIT_ANON;
-  const key = bearer
-    ? `agent:${await hashAgentToken(bearer)}`
+  // Only bucket under `agent:<hash>` after HMAC verification succeeds so
+  // arbitrary invalid Bearer headers consume the IP anonymous bucket and
+  // cannot mint fresh per-token rate-limit buckets.
+  const limit = verifiedIdentity ? MCP_RATE_LIMIT : MCP_RATE_LIMIT_ANON;
+  const key = verifiedIdentity
+    ? `agent:${verifiedIdentity.matchBinding}`
     : `ip:${await hashIp(request.headers.get('cf-connecting-ip') ?? 'unknown', env)}`;
-  const localBlocked = isMcpRateLimitedInMemory(key, limit);
+  const localBlocked = checkWindowedRateLimit(
+    mcpRateLimitMap,
+    key,
+    limit,
+    MCP_RATE_LIMIT_WINDOW_MS,
+    MCP_RATE_LIMIT_MAP_MAX_KEYS,
+  );
   if (!env.MCP_RATE_LIMITER) {
     return localBlocked ? mcpRateLimitResponse() : null;
   }
@@ -1132,7 +1142,12 @@ export const handleMcpHttpRequest = async (
   // Limits spam of delta_v_quick_match (each call polls the matchmaker
   // for up to 60s) and repeat /mcp/wait long-polls that would otherwise
   // pin the GAME DO warm. Configured in wrangler.toml [[ratelimits]].
-  const rateLimited = await enforceMcpRateLimit(env, request);
+  const auth = await resolveAgentIdentity(request, env);
+  const rateLimited = await enforceMcpRateLimit(
+    env,
+    request,
+    auth.ok ? auth.identity : null,
+  );
   if (rateLimited) {
     const ipHash = await hashIp(
       request.headers.get('cf-connecting-ip') ?? 'unknown',
@@ -1144,8 +1159,6 @@ export const handleMcpHttpRequest = async (
     });
     return rateLimited;
   }
-
-  const auth = await resolveAgentIdentity(request, env);
   if (!auth.ok) return auth.response;
 
   // Rebuild the Request with the body we already consumed so the MCP

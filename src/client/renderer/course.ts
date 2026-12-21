@@ -96,7 +96,6 @@ export interface CoursePreviewView {
   lineColor: string;
   lineWidth: number;
   lineDash: number[];
-  takeoffSegment: { points: PixelCoord[] } | null;
   gravityArrows: CourseArrowView[];
   ghostShip: GhostShipView | null;
   crashMarker: CourseCrashMarkerView | null;
@@ -518,7 +517,6 @@ export const buildAstrogationCoursePreviewViews = (
       ? deriveTrainingFirstBurnDirection(state, playerId, ship, map)
       : null;
 
-    const takeoffSegment = null;
     const mainPath = course.path;
     const lineColor =
       course.outcome === 'crash'
@@ -530,7 +528,7 @@ export const buildAstrogationCoursePreviewViews = (
       course.outcome === 'landing'
         ? {
             position: { x: destination.x, y: destination.y - 20 },
-            text: course.landedAt ? `LAND ${course.landedAt}` : 'LAND',
+            text: course.landedAt ? `LANDED · ${course.landedAt}` : 'LANDED',
             color: '#66e088',
           }
         : course.outcome === 'crash'
@@ -585,7 +583,6 @@ export const buildAstrogationCoursePreviewViews = (
           lineColor: hoverColor,
           lineWidth: 1.75,
           lineDash: [4, 4],
-          takeoffSegment: null,
           gravityArrows: [],
           ghostShip:
             hoverCourse.outcome === 'crash'
@@ -632,7 +629,6 @@ export const buildAstrogationCoursePreviewViews = (
       lineColor,
       lineWidth: 2.35,
       lineDash: burn !== null ? [] : [6, 4],
-      takeoffSegment,
 
       gravityArrows: course.gravityEffects
         .filter((gravity) => gravity.strength !== 'weak')
@@ -939,28 +935,6 @@ const drawPreviewPolyline = (
   ctx.restore();
 };
 
-const drawTakeoffSegment = (
-  ctx: CanvasRenderingContext2D,
-  segment: { points: { x: number; y: number }[] },
-  zoom: number,
-): void => {
-  if (segment.points.length < 2) return;
-  ctx.save();
-  ctx.strokeStyle = 'rgba(100, 220, 255, 0.68)';
-  ctx.lineWidth = screenLineWidth(1.6, zoom);
-  ctx.shadowColor = 'rgba(100, 220, 255, 0.45)';
-  ctx.shadowBlur = 4;
-  ctx.setLineDash(screenDash([4, 4], zoom));
-  ctx.beginPath();
-  ctx.moveTo(segment.points[0].x, segment.points[0].y);
-  for (let i = 1; i < segment.points.length; i++) {
-    ctx.lineTo(segment.points[i].x, segment.points[i].y);
-  }
-  ctx.stroke();
-  ctx.setLineDash([]);
-  ctx.restore();
-};
-
 const drawSingleCoursePreview = (
   ctx: CanvasRenderingContext2D,
   preview: CoursePreviewView,
@@ -968,9 +942,6 @@ const drawSingleCoursePreview = (
   playerId: PlayerId,
   zoom: number,
 ): void => {
-  if (preview.takeoffSegment) {
-    drawTakeoffSegment(ctx, preview.takeoffSegment, zoom);
-  }
   drawPreviewPolyline(ctx, preview, zoom);
   for (const arrow of preview.gravityArrows) {
     drawCourseArrow(ctx, arrow, zoom);

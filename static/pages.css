@@ -193,7 +193,8 @@ button:focus-visible {
 
 @media (max-width: 560px) {
   .header-nav-link {
-    display: none;
+    font-size: 0.72rem;
+    padding: 0.28rem 0.5rem;
   }
 }
 

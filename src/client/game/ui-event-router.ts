@@ -69,6 +69,8 @@ export const resolveUIEventPlan = (event: UIEvent): UIEventPlan => {
       return { kind: 'command', command: { type: 'confirmOrders' } };
     case 'landFromOrbit':
       return { kind: 'command', command: { type: 'landFromOrbit' } };
+    case 'toggleOverload':
+      return { kind: 'command', command: { type: 'toggleOverload' } };
     case 'selectFleet':
       return { kind: 'command', command: { type: 'selectFleet' } };
     case 'launchOrdnance':

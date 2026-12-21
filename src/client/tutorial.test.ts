@@ -65,9 +65,9 @@ describe('tutorial', () => {
     expect(document.getElementById('tutorialTipText')?.textContent).toContain(
       'velocity now carries you toward Mars',
     );
-    expect(document.getElementById('tutorialTipText')?.textContent).toContain(
-      "Choose this turn's burn",
-    );
+    expect(
+      document.getElementById('tutorialTipText')?.textContent,
+    ).not.toContain("Choose this turn's burn");
     expect(
       document.getElementById('tutorialTipText')?.textContent,
     ).not.toContain('glowing gold');

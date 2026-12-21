@@ -21,8 +21,8 @@ const BRIEFING_BY_SCENARIO: Partial<Record<ScenarioKey, AsymmetricBriefing>> = {
   },
   evacuation: {
     seats: [
-      'Evacuate survivors from Luna to Terra. The transport carries the colonists; corvette and frigate escorts must keep it alive long enough to land. The carrier is everything — lose it and the mission fails.',
-      'A crowded transport is fleeing Luna for Terra. Cut it off — destroy the carrier or kill every colonist aboard before any reach Terra.',
+      'Evacuate survivors from Ceres to Terra. The transport carries the colonists; corvette and frigate escorts must keep it alive long enough to land. The carrier is everything — lose it and the mission fails.',
+      'A crowded transport is fleeing Ceres for Terra. Cut it off — destroy the carrier or kill every colonist aboard before any reach Terra.',
     ],
   },
   escape: {

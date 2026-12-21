@@ -16,8 +16,8 @@ Authoritative TypeScript definitions always win over prose:
 | `/` | GET | Serve the game SPA (`index.html`) |
 | `/matches`, `/leaderboard`, `/agents` | GET | Public match-history, leaderboard, and agent quick-start pages |
 | `/create` | POST | Allocate a 5-char room code + creator `playerToken`; initialize `GameDO` |
-| `/quick-match` | POST | Enqueue a matchmaking ticket (supports `agentSandbox: true` / `rendezvousCode`) |
-| `/quick-match/:ticket` | GET | Poll ticket status (`waiting`, `matched`, `expired`) |
+| `/quick-match` | POST | Enqueue a matchmaking ticket (supports `agentSandbox: true` / `rendezvousCode`; `rendezvousCode` implies sandboxed; unverified `agent_*` keys return `403`) |
+| `/quick-match/:ticket` | GET, DELETE | Poll ticket status (`waiting`, `matched`, `expired`) or cancel an active ticket (IP rate-limited) |
 | `/join/:code` | GET | Preflight join/reconnect check (`{ ok, scenario, seatStatus }`) |
 | `/replay/:code` | GET | Replay timeline (`?viewer=spectator&gameId=...` or `?playerToken=...`) |
 | `/ws/:code` | GET (upgrade) | WebSocket upgrade to the room's `GameDO` |
@@ -31,7 +31,7 @@ Authoritative TypeScript definitions always win over prose:
 | `/healthz` (aliases `/health`, `/status`) | GET | Liveness probe `{ ok, sha, bootedAt }` |
 | `/telemetry`, `/error` | POST | Opt-in client reporting (JSON, ≤ 4 KB) |
 
-Public read routes (`/healthz`, `/health`, `/status`, `/api/matches`, `/api/leaderboard`, `/api/leaderboard/me`, `/replay/:code`) return `Access-Control-Allow-Origin: *` plus the shared security headers in `src/server/response-headers.ts`. Rate limits: [OPERATIONS.md#2-rate-limits](./OPERATIONS.md#2-rate-limits).
+Public read routes (`/healthz`, `/health`, `/status`, `/api/matches`, `/api/leaderboard`, `/api/leaderboard/me`, unauthenticated `/replay/:code`) return `Access-Control-Allow-Origin: *` plus the shared security headers in `src/server/response-headers.ts`. Authenticated `/replay/:code?playerToken=...` responses suppress wildcard CORS and emit `Cache-Control: private, no-store`. Rate limits: [OPERATIONS.md#2-rate-limits](./OPERATIONS.md#2-rate-limits).
 
 ## Room Lifecycle
 
@@ -44,7 +44,7 @@ Public read routes (`/healthz`, `/health`, `/status`, `/api/matches`, `/api/lead
 
 ## WebSocket Protocol
 
-All WebSocket frames are JSON discriminated unions validated at the boundary (`src/shared/protocol.ts`). Chat strings are trimmed and blank post-trim messages are rejected.
+All WebSocket frames are JSON discriminated unions validated at the boundary (`src/shared/protocol.ts`). Chat strings have ASCII control characters stripped (`sanitizeChatText`), whitespace collapsed/trimmed, and blank post-trim messages rejected.
 
 - **Client → Server (`C2S`):** `fleetReady`, `astrogation`, `surrender`, `ordnance`, `emplaceBase`, `skipOrdnance`, `beginCombat`, `combat`, `combatSingle`, `endCombat`, `skipCombat`, `logistics`, `skipLogistics`, `rematch`, `chat`, `ping`.
 - **Server → Client (`S2C`):** `welcome`, `spectatorWelcome`, `matchFound`, `gameStart`, `movementResult`, `combatResult`, `combatSingleResult`, `stateUpdate`, `gameOver`, `rematchPending`, `chat`, `error`, `actionAccepted`, `actionRejected`, `pong`, `opponentStatus`.
@@ -53,7 +53,7 @@ Every state-mutating action emits exactly one state-bearing `S2C` message (`game
 
 ## Game State
 
-- **`GameState`** (`src/shared/types/domain.ts`): `schemaVersion`, `gameId`, `scenario`, `scenarioRules`, `turnNumber`, `phase` (`waiting | fleetBuilding | astrogation | ordnance | logistics | combat | gameOver`), `activePlayer`, `ships[]`, `ordnance[]`, `pendingAsteroidHazards[]`, `destroyedAsteroids[]`, `destroyedBases[]`, `combatTargetedThisPhase`, `combatAttackGroupsThisPhase`, `players: [PlayerState, PlayerState]`, `outcome`.
+- **`GameState`** (`src/shared/types/domain.ts`): `schemaVersion`, `gameId`, `scenario`, `scenarioRules`, `turnNumber`, `phase` (`waiting | fleetBuilding | astrogation | ordnance | combat | logistics | gameOver`), `activePlayer`, `ships[]`, `ordnance[]`, `pendingAsteroidHazards[]`, `destroyedAsteroids[]`, `destroyedBases[]`, `combatTargetedThisPhase`, `combatAttackGroupsThisPhase`, `players: [PlayerState, PlayerState]`, `outcome`.
 - **`Ship`** (`src/shared/types/domain.ts`): `id`, `type`, `owner`, `originalOwner`, `position`, `velocity`, `fuel`, `cargoUsed`, `lifecycle` (`active | landed | destroyed`), `control` (`own | captured | surrendered`), `detected`, `heroismAvailable`, `overloadUsed`, `baseStatus`, `identity`, `pendingGravityEffects`, `damage.disabledTurns` (≥ 6 = eliminated).
 
 ### Scenario Definition

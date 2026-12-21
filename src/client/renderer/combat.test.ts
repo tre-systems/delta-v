@@ -163,7 +163,7 @@ describe('renderer combat helpers', () => {
         { q: 0, r: 1 },
       ],
       label: '1:2',
-      modLabel: '-1',
+      modLabel: '-1 · 17%',
       modColor: '#ffcc00',
       totalMod: -1,
     });
@@ -182,7 +182,7 @@ describe('renderer combat helpers', () => {
       targetPosition: { q: 1, r: 0 },
       attackerPositions: [{ q: 0, r: 0 }],
       label: '1:2',
-      modLabel: '-1',
+      modLabel: '-1 · 17%',
       modColor: '#ffcc00',
       totalMod: -1,
     });
@@ -206,7 +206,7 @@ describe('renderer combat helpers', () => {
         { q: 0, r: 1 },
       ],
       label: '2:1',
-      modLabel: '-1',
+      modLabel: '-1 · 50%',
       modColor: '#ffcc00',
       totalMod: -1,
     });

@@ -491,7 +491,7 @@ describe('game client helpers', () => {
 
     expect(deriveHudViewModel(state, -1, planning)).toMatchObject({
       objective: '⬡ Spectating',
-      fleetStatus: '👁 Spectating · 1 vs 1',
+      fleetStatus: '👁 1 vs 1',
       fleetStatusAriaLabel:
         'Spectating: player one has 1 active ship, player two has 1 active ship.',
       myShips: [

@@ -150,7 +150,7 @@ describe('handleGameDoFetch additional coverage', () => {
       type: 'gameStart',
       state,
     });
-    expect(deps.touchInactivity).toHaveBeenCalledTimes(1);
+    expect(deps.touchInactivity).not.toHaveBeenCalled();
   });
 
   it('returns 500 when the resolved player token is unavailable', async () => {

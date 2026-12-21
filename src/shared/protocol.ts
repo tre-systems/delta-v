@@ -16,6 +16,27 @@ import type {
 import type { S2C } from './types/protocol';
 import { isObject, isString } from './util';
 
+export const sanitizeChatText = (raw: string): string => {
+  let out = '';
+  let lastWasWhitespace = false;
+  for (let i = 0; i < raw.length; i += 1) {
+    const code = raw.charCodeAt(i);
+    if (code === 0x09 || code === 0x0a || code === 0x0d) {
+      if (!lastWasWhitespace) {
+        out += ' ';
+        lastWasWhitespace = true;
+      }
+      continue;
+    }
+    if (code < 0x20 || code === 0x7f) {
+      continue;
+    }
+    out += raw[i];
+    lastWasWhitespace = false;
+  }
+  return out.trim();
+};
+
 const isShipType = (value: string): value is ShipType => value in SHIP_STATS;
 
 const ORDNANCE_TYPES = new Set<OrdnanceType>(['mine', 'torpedo', 'nuke']);
@@ -457,7 +478,7 @@ export const validateClientMessage = (raw: unknown): Result<C2S> => {
       return invalid('Invalid chat payload');
     }
 
-    const text = message.text.trim();
+    const text = sanitizeChatText(message.text);
 
     if (text.length === 0 || text.length > 200) {
       return invalid('Invalid chat payload');

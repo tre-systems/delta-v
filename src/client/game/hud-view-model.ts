@@ -154,7 +154,7 @@ const getFleetStatus = (
     );
 
     if (fleetOne.length > 0 || fleetTwo.length > 0) {
-      statusParts.push(`👁 Spectating · ${fleetOneAlive} vs ${fleetTwoAlive}`);
+      statusParts.push(`👁 ${fleetOneAlive} vs ${fleetTwoAlive}`);
       ariaParts.push(
         `Spectating: player one has ${fleetOneAlive} active ship${fleetOneAlive === 1 ? '' : 's'}, player two has ${fleetTwoAlive} active ship${fleetTwoAlive === 1 ? '' : 's'}.`,
       );
@@ -397,7 +397,11 @@ export const deriveHudViewModel = (
               attackStrength,
               getCombatStrength([targetShip]),
             );
-            const rangeMod = computeGroupRangeMod(attackers, targetShip);
+            const rangeMod = computeGroupRangeMod(
+              attackers,
+              targetShip,
+              map ?? undefined,
+            );
             const velocityMod = computeGroupVelocityMod(attackers, targetShip);
             const totalMod = rangeMod + velocityMod;
             let hitRolls = 0;
@@ -461,6 +465,17 @@ export const deriveHudViewModel = (
     selectedShipLandingBody,
     selectedShipLandingSet: selectedShip
       ? planning.landingShips.has(selectedShip.id)
+      : false,
+    selectedShipOverloadEligible:
+      !!selectedShip &&
+      selectedShip.lifecycle === 'active' &&
+      selectedShip.damage.disabledTurns === 0 &&
+      (stats?.canOverload ?? false) &&
+      !selectedShip.overloadUsed &&
+      selectedShip.fuel >= 2 &&
+      (planning.burns.get(selectedShip.id) ?? null) !== null,
+    selectedShipOverloadSet: selectedShip
+      ? (planning.overloads.get(selectedShip.id) ?? null) !== null
       : false,
     torpedoAccelSteps: planning.torpedoAccelSteps,
     allShipsAcknowledged: myShips

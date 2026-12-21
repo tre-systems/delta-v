@@ -190,33 +190,78 @@ test.describe('single-player smoke tests', () => {
     expect((bounds?.x ?? 0) + (bounds?.width ?? 0)).toBeLessThanOrEqual(375);
   });
 
-  test('keeps the mobile Training prompt clear of the burn ring', async ({
-    page,
+  test('keeps the mobile Training prompt clear of the burn ring and HUD controls', async ({
+    browser,
   }) => {
-    await page.setViewportSize({ width: 320, height: 568 });
-    await openHomePage(page, { tutorialDone: true });
-    await page.click('[data-testid="singlePlayerBtn"]');
-    await waitForDisplay(page, '[data-testid="scenarioSelect"]', 'flex');
-    await page.click('[data-training-flight="true"]');
-    await waitForDisplay(page, '[data-testid="hud"]', 'block');
-    await dismissScenarioBriefingIfPresent(page);
+    for (const viewport of [
+      { width: 320, height: 568 },
+      { width: 390, height: 844 },
+    ]) {
+      const page = await browser.newPage({ viewport });
+      try {
+        await openHomePage(page, { tutorialDone: true });
+        await page.click('[data-testid="singlePlayerBtn"]');
+        await waitForDisplay(page, '[data-testid="scenarioSelect"]', 'flex');
+        await page.click('[data-training-flight="true"]');
+        await waitForDisplay(page, '[data-testid="hud"]', 'block');
+        await dismissScenarioBriefingIfPresent(page);
 
-    const tip = page.locator('[data-testid="tutorialTip"]');
-    await expect(tip).toBeVisible();
-    await expect(tip).toContainText('glowing gold burn circle');
-    await expect
-      .poll(async () =>
-        page
-          .locator('#phaseAlert')
-          .evaluate((element) => element.classList.contains('active')),
-      )
-      .toBe(false);
+        const tip = page.locator('[data-testid="tutorialTip"]');
+        await expect(tip).toBeVisible();
+        await expect(tip).toContainText('glowing gold burn circle');
+        await expect
+          .poll(async () =>
+            page
+              .locator('#phaseAlert')
+              .evaluate((element) => element.classList.contains('active')),
+          )
+          .toBe(false);
 
-    const bounds = await tip.boundingBox();
-    expect(bounds).not.toBeNull();
-    expect(bounds?.height ?? Number.POSITIVE_INFINITY).toBeLessThanOrEqual(170);
-    expect(bounds?.y ?? 0).toBeGreaterThanOrEqual(300);
-    expect((bounds?.y ?? 0) + (bounds?.height ?? 0)).toBeLessThanOrEqual(500);
+        const bounds = await tip.boundingBox();
+        expect(bounds).not.toBeNull();
+        expect(bounds?.height ?? Number.POSITIVE_INFINITY).toBeLessThanOrEqual(
+          170,
+        );
+        expect(bounds?.y ?? 0).toBeGreaterThanOrEqual(300);
+        expect((bounds?.y ?? 0) + (bounds?.height ?? 0)).toBeLessThanOrEqual(
+          viewport.height - 68,
+        );
+
+        for (const controlSelector of [
+          '#mapZoomControls',
+          '#soundBtn',
+          '#helpBtn',
+          '[data-testid="logLatestBar"]',
+          '[data-testid="confirmBtn"]',
+          '#shipList',
+        ]) {
+          const controlBox = await page.locator(controlSelector).boundingBox();
+          expect(controlBox, `${controlSelector} should exist`).not.toBeNull();
+          if (bounds && controlBox) {
+            const overlapW = Math.max(
+              0,
+              Math.min(
+                bounds.x + bounds.width,
+                controlBox.x + controlBox.width,
+              ) - Math.max(bounds.x, controlBox.x),
+            );
+            const overlapH = Math.max(
+              0,
+              Math.min(
+                bounds.y + bounds.height,
+                controlBox.y + controlBox.height,
+              ) - Math.max(bounds.y, controlBox.y),
+            );
+            expect(
+              overlapW * overlapH,
+              `${viewport.width}x${viewport.height}: tutorialTip overlaps ${controlSelector}`,
+            ).toBe(0);
+          }
+        }
+      } finally {
+        await page.close();
+      }
+    }
   });
 
   test('fleet building can return to the menu before launch', async ({

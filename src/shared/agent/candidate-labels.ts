@@ -9,7 +9,9 @@ import {
   getCombatStrength,
 } from '../combat';
 import { isUnlimited, SHIP_STATS } from '../constants';
-import { HEX_DIRECTIONS, hexDistance } from '../hex';
+import { isPlanetaryDefenseEnabled } from '../engine/util';
+import { HEX_DIRECTIONS, hexDistance, hexKey } from '../hex';
+import { computeCourse, detectOrbit } from '../movement';
 import type {
   GameState,
   PlayerId,
@@ -122,6 +124,7 @@ const describeCombatOdds = (
   attackerIds: readonly string[],
   targetId: string,
   state: GameState,
+  map?: SolarSystemMap,
 ): string => {
   const attackers = attackerIds
     .map((id) => findShip(state, id))
@@ -131,7 +134,7 @@ const describeCombatOdds = (
 
   const atkStr = getCombatStrength(attackers);
   const defStr = getCombatStrength([target]);
-  const rangeMod = computeGroupRangeMod(attackers, target);
+  const rangeMod = computeGroupRangeMod(attackers, target, map);
   const velMod = computeGroupVelocityMod(attackers, target);
   const odds = computeOdds(atkStr, defStr);
   return ` ${atkStr} vs ${defStr}, range -${rangeMod}, vel -${velMod}, odds ${odds}.`;
@@ -144,8 +147,17 @@ const describeAstrogationDetails = (
   action: Extract<C2S, { type: 'astrogation' }>,
   state: GameState,
   playerId: PlayerId,
+  map: SolarSystemMap,
 ): string => {
   const enemies = getEnemyShips(state, playerId);
+  const opponentId = playerId === 0 ? 1 : 0;
+  const enemyBases = isPlanetaryDefenseEnabled(state)
+    ? new Set(
+        state.players[opponentId].bases.filter(
+          (key) => !state.destroyedBases.includes(key),
+        ),
+      )
+    : new Set<string>();
   const notes: string[] = [];
   let totalCost = 0;
   let totalFuelBefore = 0;
@@ -158,42 +170,56 @@ const describeAstrogationDetails = (
     // Fuel accounting (exclude unlimited-fuel ships like Torch / Orbital Base)
     const stats = SHIP_STATS[ship.type];
     const unlimitedFuel = isUnlimited(ship.fuel) || isUnlimited(stats.fuel);
+    const course = computeCourse(ship, order.burn, map, {
+      overload: order.overload,
+      weakGravityChoices: order.weakGravityChoices,
+      destroyedBases: state.destroyedBases,
+      land: order.land,
+    });
     if (!unlimitedFuel) {
       totalFuelBefore += ship.fuel;
       totalFuelCapacity += stats.fuel;
-      if (order.burn !== null) totalCost += 1;
-      if (order.overload !== null) totalCost += 1;
+      totalCost += course.fuelSpent;
     }
 
-    // Project destination: velocity + burn + overload + pending gravity
-    let dq = ship.velocity.dq;
-    let dr = ship.velocity.dr;
-    for (const burnDir of [order.burn, order.overload]) {
-      if (burnDir !== null) {
-        const dir = HEX_DIRECTIONS[burnDir];
-        if (dir) {
-          dq += dir.dq;
-          dr += dir.dr;
-        }
-      }
-    }
-    for (const grav of ship.pendingGravityEffects ?? []) {
-      if (grav.ignored) continue;
-      const dir = HEX_DIRECTIONS[grav.direction];
-      if (dir) {
-        dq += dir.dq;
-        dr += dir.dr;
-      }
-    }
-    const destQ = ship.position.q + dq;
-    const destR = ship.position.r + dr;
-    const dest = { q: destQ, r: destR };
+    const { q: destQ, r: destR } = course.destination;
+    const { dq, dr } = course.newVelocity;
+    const dest = course.destination;
 
-    // Warn on the resolved velocity, including pending gravity. A course can
-    // look safe after its burns but still be brought to a stop by gravity.
-    if (dq === 0 && dr === 0) {
+    if (course.outcome === 'crash') {
+      notes.push(
+        `CRASH WARNING: ${ship.id} crashes into ${course.crashBody ?? 'a body'} at (${course.crashHex?.q ?? destQ},${course.crashHex?.r ?? destR})!`,
+      );
+      continue;
+    }
+
+    if (course.outcome === 'landing') {
+      notes.push(
+        `LANDING: ${ship.id} lands at ${course.landedAt ?? 'base'} (${destQ},${destR}).`,
+      );
+    } else if (dq === 0 && dr === 0) {
       notes.push(
         `STATIONARY WARNING: ${ship.id} will have zero velocity after burns and gravity resolve.`,
+      );
+    } else {
+      const nextShip: Ship = {
+        ...ship,
+        position: dest,
+        velocity: course.newVelocity,
+        pendingGravityEffects: course.enteredGravityEffects,
+      };
+      const orbitBody = detectOrbit(nextShip, map);
+      if (orbitBody) {
+        notes.push(
+          `ORBIT: ${ship.id} enters ${orbitBody} orbit at (${destQ},${destR}) — can land next turn.`,
+        );
+      }
+    }
+
+    // Enemy planetary base defense warning (BASE_FIRE_RANGE = 0, automatic 2:1)
+    if (course.outcome !== 'landing' && enemyBases.has(hexKey(dest))) {
+      notes.push(
+        `BASE DEFENSE WARNING: ${ship.id} -> (${destQ},${destR}) enters an active enemy base hex (automatic 2:1 fire)!`,
       );
     }
 
@@ -206,12 +232,15 @@ const describeAstrogationDetails = (
       }
     }
 
-    // Sol proximity check (center q=-2 r=2, surface radius 2)
-    const solDist = hexDistance(dest, { q: -2, r: 2 });
-    if (solDist <= 2) {
-      notes.push(
-        `SOL DANGER: ${ship.id} -> (${destQ},${destR}) is ${solDist} hex from Sol!`,
-      );
+    // Proximity warning against destructive bodies (e.g. Sol)
+    for (const body of map.bodies) {
+      if (!map.hexes.get(hexKey(body.center))?.body?.destructive) continue;
+      const bodyDist = hexDistance(dest, body.center);
+      if (bodyDist <= body.surfaceRadius) {
+        notes.push(
+          `${body.name.toUpperCase()} DANGER: ${ship.id} -> (${destQ},${destR}) is ${bodyDist} hex from ${body.name}!`,
+        );
+      }
     }
 
     // Projected position + range to nearest enemy
@@ -268,7 +297,7 @@ const reasoningFor = (
       if (overloads > 0)
         bits.push(`${overloads} overload${overloads === 1 ? '' : 's'}`);
       if (coasting > 0) bits.push(`${coasting} coasting`);
-      const details = describeAstrogationDetails(action, state, playerId);
+      const details = describeAstrogationDetails(action, state, playerId, map);
       return `${prefix}: astrogation (${bits.join(', ') || 'no movement'}) on turn ${state.turnNumber}.${details}`;
     }
     case 'ordnance': {
@@ -318,6 +347,7 @@ const reasoningFor = (
             a.attackerIds.map(String),
             String(a.targetId),
             state,
+            map,
           ),
         )
         .filter(Boolean)
@@ -329,6 +359,7 @@ const reasoningFor = (
         action.attack.attackerIds.map(String),
         String(action.attack.targetId),
         state,
+        map,
       );
       return `${prefix}: single attack on ${action.attack.targetId}.${oddsDetail}`;
     }

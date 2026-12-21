@@ -8,6 +8,7 @@ import {
   getCombatStrength,
   hasLineOfSight,
   hasLineOfSightToTarget,
+  lookupGunCombat,
 } from '../../shared/combat';
 import { SHIP_STATS } from '../../shared/constants';
 import {
@@ -198,18 +199,19 @@ const formatPreviewLabel = (
   targetType: 'ship' | 'ordnance',
   attackers: Ship[],
   requestedStrength: number | null,
+  map: SolarSystemMap,
 ): {
   label: string;
   modLabel: string;
   modColor: string;
   totalMod: number;
 } => {
-  let label = '';
+  let label: ReturnType<typeof computeOdds> = '2:1';
   let rangeMod = 0;
   let velMod = 0;
 
   if (targetType === 'ordnance') {
-    rangeMod = computeGroupRangeModToTarget(attackers, target);
+    rangeMod = computeGroupRangeModToTarget(attackers, target, map);
     velMod = computeGroupVelocityModToTarget(attackers, target);
     label = '2:1';
   } else {
@@ -225,7 +227,7 @@ const formatPreviewLabel = (
 
     const odds = computeOdds(attackStrength, defendStrength);
 
-    rangeMod = computeGroupRangeMod(attackers, shipTarget);
+    rangeMod = computeGroupRangeMod(attackers, shipTarget, map);
     velMod = computeGroupVelocityMod(attackers, shipTarget);
 
     label = odds;
@@ -233,11 +235,24 @@ const formatPreviewLabel = (
 
   const totalMod = -(rangeMod + velMod);
 
+  let hitRolls = 0;
+  for (let die = 1; die <= 6; die++) {
+    if (lookupGunCombat(label, die + totalMod).type !== 'none') {
+      hitRolls++;
+    }
+  }
+  const hitPct = Math.round((hitRolls / 6) * 100);
+
   const modSign = totalMod > 0 ? '+' : '';
-  const modLabel = totalMod === 0 ? '' : `${modSign}${totalMod}`;
+  const modLabel =
+    totalMod === 0 ? `${hitPct}%` : `${modSign}${totalMod} · ${hitPct}%`;
 
   const modColor =
-    totalMod <= -3 ? '#ff6b6b' : totalMod <= -1 ? '#ffcc00' : '#8bc34a';
+    hitRolls === 0 || totalMod <= -3
+      ? '#ff6b6b'
+      : totalMod <= -1
+        ? '#ffcc00'
+        : '#8bc34a';
 
   return {
     label,
@@ -290,6 +305,7 @@ export const getCombatPreview = (
     targetInfo.targetType,
     activeAttackers,
     planning.combatAttackStrength,
+    map,
   );
 
   return {
@@ -305,17 +321,22 @@ export const getCombatPreview = (
 export const formatCombatResult = (
   result: CombatResult,
   state: GameState,
+  viewerPlayerId?: PlayerId,
 ): string => {
   const targetShip =
     result.targetType === 'ordnance'
       ? null
       : (state.ships.find((ship) => ship.id === result.targetId) ?? null);
-  const targetName =
+  const rawName =
     result.targetType === 'ordnance'
       ? 'nuke'
       : targetShip
         ? (SHIP_STATS[targetShip.type]?.name ?? targetShip.type)
         : result.targetId;
+  const targetName =
+    targetShip && viewerPlayerId !== undefined
+      ? `${targetShip.owner === viewerPlayerId ? 'Your' : 'Enemy'} ${rawName}`
+      : rawName;
 
   const damage =
     result.damageType === 'eliminated'

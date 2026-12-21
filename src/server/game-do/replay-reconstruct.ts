@@ -5,6 +5,7 @@
 // log pipeline fires as if it were a live match.
 
 import type { EngineEvent } from '../../shared/engine/engine-events';
+import { hexLineDraw } from '../../shared/hex';
 import type { ReplayMessage } from '../../shared/replay';
 import type {
   CombatResult,
@@ -59,21 +60,27 @@ const ordnanceMovementFrom = (
   events: EngineEvent[],
   previousState: GameState | null,
 ): OrdnanceMovement => {
-  const detonated = events.some(
-    (e) => e.type === 'ordnanceDetonated' && e.ordnanceId === moved.ordnanceId,
+  const detonation = events.find(
+    (e): e is Extract<EngineEvent, { type: 'ordnanceDetonated' }> =>
+      e.type === 'ordnanceDetonated' && e.ordnanceId === moved.ordnanceId,
+  );
+  const launched = events.find(
+    (e): e is Extract<EngineEvent, { type: 'ordnanceLaunched' }> =>
+      e.type === 'ordnanceLaunched' && e.ordnanceId === moved.ordnanceId,
   );
   const priorOrd = previousState?.ordnance.find(
     (item) => item.id === moved.ordnanceId,
   );
-  const from = priorOrd?.position ?? moved.position;
+  const from = priorOrd?.position ?? launched?.position ?? moved.position;
+  const to = detonation?.hex ?? moved.position;
   return {
     ordnanceId: moved.ordnanceId,
-    owner: priorOrd?.owner,
-    ordnanceType: priorOrd?.type,
+    owner: priorOrd?.owner ?? launched?.owner,
+    ordnanceType: priorOrd?.type ?? launched?.ordnanceType,
     from,
-    to: moved.position,
-    path: [from, moved.position],
-    detonated,
+    to,
+    path: hexLineDraw(from, to),
+    detonated: detonation !== undefined,
   };
 };
 
@@ -140,28 +147,50 @@ const toMovementEvents = (events: EngineEvent[]): MovementEvent[] => {
   return out;
 };
 
+const combatEventToResult = (
+  event: Extract<EngineEvent, { type: 'combatAttack' }>,
+): CombatResult => ({
+  attackerIds: event.attackerIds,
+  targetId: event.targetId,
+  targetType: event.targetType,
+  attackType: event.attackType,
+  // Older archived engine events predate combat context on
+  // `combatAttack`. Fall back to placeholders for those replays.
+  odds: event.odds ?? '—',
+  attackStrength: event.attackStrength ?? 0,
+  defendStrength: event.defendStrength ?? 0,
+  rangeMod: event.rangeMod ?? 0,
+  velocityMod: event.velocityMod ?? 0,
+  dieRoll: event.roll,
+  modifiedRoll: event.modifiedRoll,
+  damageType: event.damageType,
+  disabledTurns: event.disabledTurns,
+  counterattack: null,
+});
+
 const toCombatResults = (events: EngineEvent[]): CombatResult[] => {
+  const attacks = events.filter(
+    (event): event is Extract<EngineEvent, { type: 'combatAttack' }> =>
+      event.type === 'combatAttack',
+  );
   const out: CombatResult[] = [];
-  for (const event of events) {
-    if (event.type !== 'combatAttack') continue;
-    out.push({
-      attackerIds: event.attackerIds,
-      targetId: event.targetId,
-      targetType: event.targetType,
-      attackType: event.attackType,
-      // Older archived engine events predate combat context on
-      // `combatAttack`. Fall back to placeholders for those replays.
-      odds: event.odds ?? '—',
-      attackStrength: event.attackStrength ?? 0,
-      defendStrength: event.defendStrength ?? 0,
-      rangeMod: event.rangeMod ?? 0,
-      velocityMod: event.velocityMod ?? 0,
-      dieRoll: event.roll,
-      modifiedRoll: event.modifiedRoll,
-      damageType: event.damageType,
-      disabledTurns: event.disabledTurns,
-      counterattack: null,
-    });
+  for (let i = 0; i < attacks.length; i++) {
+    const event = attacks[i];
+    const result = combatEventToResult(event);
+    const next = attacks[i + 1];
+    if (
+      next &&
+      event.attackType === 'gun' &&
+      event.targetType === 'ship' &&
+      next.attackType === 'gun' &&
+      next.targetType === 'ship' &&
+      next.attackerIds.includes(event.targetId as never) &&
+      event.attackerIds.includes(next.targetId as never)
+    ) {
+      result.counterattack = combatEventToResult(next);
+      i++;
+    }
+    out.push(result);
   }
   return out;
 };

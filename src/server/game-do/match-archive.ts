@@ -120,7 +120,7 @@ const computeArchiveQuality = (input: {
 
 const r2Key = (gameId: GameId): string => `matches/${gameId}.json`;
 export const MATCH_ARCHIVE_RETENTION_MS = 180 * 24 * 60 * 60 * 1000;
-const MATCH_ARCHIVE_PURGE_BATCH_SIZE = 128;
+const MATCH_ARCHIVE_PURGE_BATCH_SIZE = 50;
 const MATCH_ARCHIVE_PURGE_MAX_BATCHES = 8;
 
 // Archive a completed match to R2 and insert metadata
@@ -369,19 +369,9 @@ export const purgeExpiredMatchArchives = async (
     const gameIds = results.map((row) => row.game_id as GameId);
     const archiveKeys = gameIds.map((gameId) => r2Key(gameId));
 
-    if (r2) {
-      try {
-        await r2.delete(archiveKeys);
-        deletedObjects += archiveKeys.length;
-      } catch (err) {
-        console.error('[match-archive] Failed to delete expired R2 objects', {
-          count: archiveKeys.length,
-          err,
-        });
-        break;
-      }
-    }
-
+    // Delete D1 metadata rows first (batch size 50 stays safely under D1's
+    // 100-parameter limit) so a transient D1 failure never leaves dangling
+    // /matches links pointing at deleted R2 replay objects.
     try {
       const placeholders = gameIds.map(() => '?').join(', ');
       const response = await db
@@ -396,6 +386,19 @@ export const purgeExpiredMatchArchives = async (
         err,
       });
       break;
+    }
+
+    if (r2) {
+      try {
+        await r2.delete(archiveKeys);
+        deletedObjects += archiveKeys.length;
+      } catch (err) {
+        console.error('[match-archive] Failed to delete expired R2 objects', {
+          count: archiveKeys.length,
+          err,
+        });
+        break;
+      }
     }
 
     if (results.length < MATCH_ARCHIVE_PURGE_BATCH_SIZE) {

@@ -52,6 +52,10 @@ export const handleReplayFetch = (
   const gameId = url.searchParams.get('gameId');
   const viewer = url.searchParams.get('viewer');
 
+  if (gameId !== null && !/^[A-Za-z0-9_-]{1,64}$/.test(gameId)) {
+    return jsonError(400, 'invalid_game_id', 'Invalid gameId');
+  }
+
   if (playerToken) {
     internalUrl.searchParams.set('playerToken', playerToken);
   }

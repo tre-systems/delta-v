@@ -255,7 +255,7 @@ export const createTutorial = (deps: TutorialCreateDeps = {}): Tutorial => {
         : null;
     const movementFeedback =
       step.id === 'select-ship' && context.movementFeedback
-        ? `${context.movementFeedback.replace(/^Flight coach:\s*/, '')} ${step.text}`
+        ? context.movementFeedback.replace(/^Flight coach:\s*/, '')
         : null;
     text(
       textEl,

@@ -133,6 +133,15 @@ export class GameDO extends DurableObject<Env> {
     { count: number; windowStart: number }
   >();
   private readonly lastChatAt = new Map<number, number>();
+  private stateMutationChain: Promise<void> = Promise.resolve();
+  private serializeStateMutation<T>(fn: () => Promise<T>): Promise<T> {
+    const run = this.stateMutationChain.then(fn, fn);
+    this.stateMutationChain = run.then(
+      () => undefined,
+      () => undefined,
+    );
+    return run;
+  }
   private readonly gameStateActionHandlers = createGameStateActionHandlers({
     map: this.map,
     getActionRng: () => this.getActionRng(),
@@ -554,13 +563,21 @@ export class GameDO extends DurableObject<Env> {
     socket: WebSocket,
     msg: GameStateActionMessage,
   ): Promise<void> {
-    await dispatchGameStateAction(
-      playerId,
-      msg,
-      this.gameStateActionHandlers,
-      (action, onSuccess, preCheck) =>
-        this.runGameStateAction(socket, playerId, action, onSuccess, preCheck),
-      this.idempotencyCache,
+    await this.serializeStateMutation(() =>
+      dispatchGameStateAction(
+        playerId,
+        msg,
+        this.gameStateActionHandlers,
+        (action, onSuccess, preCheck) =>
+          this.runGameStateAction(
+            socket,
+            playerId,
+            action,
+            onSuccess,
+            preCheck,
+          ),
+        this.idempotencyCache,
+      ),
     );
   }
 
@@ -686,32 +703,34 @@ export class GameDO extends DurableObject<Env> {
 
   async alarm(): Promise<void> {
     try {
-      await runGameDoAlarm({
-        now: Date.now(),
-        storage: this.storage,
-        env: this.env,
-        waitUntil: (promise) => this.waitUntil(promise),
-        getWebSockets: () => this.getWebSockets(),
-        map: this.map,
-        getCurrentGameState: () => this.getCurrentGameState(),
-        getGameCode: () => this.getGameCode(),
-        getActionRng: () => this.getActionRng(),
-        runBotTurn: () => this.runBotTurn(),
-        clearDisconnectMarker: () => this.clearDisconnectMarker(),
-        rescheduleAlarm: () => this.rescheduleAlarm(),
-        publishStateChange: (state, primaryMessage, options) =>
-          this.publishStateChange(state, primaryMessage, options),
-        reportEngineError: (code, phase, turn, err) =>
-          this.reportEngineError(code, phase, turn, err),
-        reportGameAbandoned: (props) => this.reportGameAbandoned(props),
-        reportLifecycle: (event, props) =>
-          reportLifecycleEvent(
-            { db: this.env.DB, waitUntil: (p) => this.waitUntil(p) },
-            event,
-            props,
-          ),
-        archiveRoomState: () => this.archiveRoomState(),
-      });
+      await this.serializeStateMutation(() =>
+        runGameDoAlarm({
+          now: Date.now(),
+          storage: this.storage,
+          env: this.env,
+          waitUntil: (promise) => this.waitUntil(promise),
+          getWebSockets: () => this.getWebSockets(),
+          map: this.map,
+          getCurrentGameState: () => this.getCurrentGameState(),
+          getGameCode: () => this.getGameCode(),
+          getActionRng: () => this.getActionRng(),
+          runBotTurn: () => this.runBotTurn(),
+          clearDisconnectMarker: () => this.clearDisconnectMarker(),
+          rescheduleAlarm: () => this.rescheduleAlarm(),
+          publishStateChange: (state, primaryMessage, options) =>
+            this.publishStateChange(state, primaryMessage, options),
+          reportEngineError: (code, phase, turn, err) =>
+            this.reportEngineError(code, phase, turn, err),
+          reportGameAbandoned: (props) => this.reportGameAbandoned(props),
+          reportLifecycle: (event, props) =>
+            reportLifecycleEvent(
+              { db: this.env.DB, waitUntil: (p) => this.waitUntil(p) },
+              event,
+              props,
+            ),
+          archiveRoomState: () => this.archiveRoomState(),
+        }),
+      );
     } catch (error) {
       if (isDurableObjectCodeUpdateError(error)) {
         this.reportCodeUpdateEviction('alarm', undefined, error);
@@ -962,16 +981,18 @@ export class GameDO extends DurableObject<Env> {
   // MCP request to /mcp/* lands on a live game state. Cheap to call on every
   // request — it short-circuits once state exists.
   private async maybeInitGameForMcp(): Promise<void> {
-    const existingState = await this.getCurrentGameState();
-    if (existingState) return;
-    const roomConfig = await this.getRoomConfig();
-    if (!roomConfig) return;
-    const tokensFilled =
-      roomConfig.playerTokens[0] !== null &&
-      roomConfig.playerTokens[1] !== null;
-    if (!tokensFilled) return;
-    if (await this.isRoomArchived()) return;
-    await this.initGame();
+    await this.serializeStateMutation(async () => {
+      const existingState = await this.getCurrentGameState();
+      if (existingState) return;
+      const roomConfig = await this.getRoomConfig();
+      if (!roomConfig) return;
+      const tokensFilled =
+        roomConfig.playerTokens[0] !== null &&
+        roomConfig.playerTokens[1] !== null;
+      if (!tokensFilled) return;
+      if (await this.isRoomArchived()) return;
+      await this.initGameUnlocked();
+    });
   }
 
   private async handleMcpRequest(request: Request): Promise<Response | null> {
@@ -1003,6 +1024,7 @@ export class GameDO extends DurableObject<Env> {
         initGameIfReady: () => this.maybeInitGameForMcp(),
         consumeLastTurnAutoPlayNotice: (playerId) =>
           this.consumeLastTurnAutoPlayNotice(playerId),
+        serializeStateMutation: (fn) => this.serializeStateMutation(fn),
       },
       request,
     );
@@ -1094,7 +1116,11 @@ export class GameDO extends DurableObject<Env> {
     );
   }
 
-  private async initGame() {
+  private async initGame(): Promise<void> {
+    await this.serializeStateMutation(() => this.initGameUnlocked());
+  }
+
+  private async initGameUnlocked(): Promise<void> {
     this.currentStateCache = null;
     await clearAllHostedMcpSessionState(this.storage);
     await initGameSession({
@@ -1130,18 +1156,20 @@ export class GameDO extends DurableObject<Env> {
   }
 
   private async handleRematch(playerId: PlayerId, ws: WebSocket) {
-    await handleRematchRequest(
-      {
-        storage: this.storage,
-        getCurrentGameState: () => this.getCurrentGameState(),
-        initGame: () => this.initGame(),
-        broadcast: (msg) => this.broadcast(msg),
-        sendError: (message, code) =>
-          this.send(ws, { type: 'error', message, code }),
-        getRequiredVotes: async () =>
-          getRequiredRematchVotes(await this.getRoomConfig()),
-      },
-      playerId,
+    await this.serializeStateMutation(() =>
+      handleRematchRequest(
+        {
+          storage: this.storage,
+          getCurrentGameState: () => this.getCurrentGameState(),
+          initGame: () => this.initGameUnlocked(),
+          broadcast: (msg) => this.broadcast(msg),
+          sendError: (message, code) =>
+            this.send(ws, { type: 'error', message, code }),
+          getRequiredVotes: async () =>
+            getRequiredRematchVotes(await this.getRoomConfig()),
+        },
+        playerId,
+      ),
     );
   }
 

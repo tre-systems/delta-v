@@ -93,6 +93,7 @@ export const createHUDChromeView = (deps: HUDChromeViewDeps): HUDChromeView => {
   const skipShipBtn = byId('skipShipBtn');
   const confirmBtn = byId('confirmBtn');
   const landFromOrbitBtn = byId<HTMLButtonElement>('landFromOrbitBtn');
+  const overloadBtn = byId<HTMLButtonElement>('overloadBtn');
   const selectFleetBtn = byId<HTMLButtonElement>('selectFleetBtn');
   const launchMineBtn = byId<HTMLButtonElement>('launchMineBtn');
   const launchTorpedoBtn = byId<HTMLButtonElement>('launchTorpedoBtn');
@@ -332,6 +333,19 @@ export const createHUDChromeView = (deps: HUDChromeViewDeps): HUDChromeView => {
             ? 'LANDING'
             : 'LAND'),
       );
+      visible(
+        overloadBtn,
+        !hideActions && hudView.overload.visible,
+        HUD_ACTION_BUTTON_DISPLAY,
+      );
+      overloadBtn.disabled = hudView.overload.disabled;
+      overloadBtn.style.opacity = hudView.overload.opacity;
+      overloadBtn.title = hudView.overload.title;
+      overloadBtn.classList.toggle(
+        'is-active',
+        hudView.overload.label === 'OVERLOAD ON',
+      );
+      setBtnLabel(overloadBtn, hudView.overload.label ?? 'OVERLOAD');
 
       visible(
         selectFleetBtn,
@@ -430,6 +444,7 @@ export const createHUDChromeView = (deps: HUDChromeViewDeps): HUDChromeView => {
           state.hudView.skipShipVisible ||
           state.hudView.confirmVisible ||
           state.hudView.landFromOrbit.visible ||
+          state.hudView.overload.visible ||
           state.hudView.selectFleet.visible ||
           state.hudView.launchMine.visible ||
           state.hudView.launchTorpedo.visible ||
@@ -526,11 +541,32 @@ export const createHUDChromeView = (deps: HUDChromeViewDeps): HUDChromeView => {
     // card) closes the help modal. Without this, users who tap "outside"
     // the card see no response and conclude the overlay is still a
     // silently-intercepting layer on top of their gameplay controls.
+    const helpCloseTopBtn = document.getElementById('helpCloseTopBtn');
+    if (helpCloseTopBtn) {
+      listen(helpCloseTopBtn, 'click', () => {
+        if (helpOverlayVisibleSignal.peek()) {
+          toggleHelpOverlay();
+        }
+      });
+    }
+
+    // Intercept help TOC links so smooth-scrolling never mutates location.hash.
     listen(helpOverlayEl, 'click', (event) => {
       if (!helpOverlayVisibleSignal.peek()) return;
       if (event.target === helpOverlayEl) {
         toggleHelpOverlay();
+        return;
       }
+      const target = event.target;
+      if (!(target instanceof Element)) return;
+      const tocLink = target.closest('.help-toc a[href^="#"]');
+      if (!(tocLink instanceof HTMLAnchorElement)) return;
+      const sectionId = tocLink.getAttribute('href')?.slice(1);
+      if (!sectionId) return;
+      const sectionEl = document.getElementById(sectionId);
+      if (!sectionEl) return;
+      event.preventDefault();
+      sectionEl.scrollIntoView({ behavior: 'smooth', block: 'start' });
     });
 
     listen(helpOverlayEl, 'keydown', (event) => {

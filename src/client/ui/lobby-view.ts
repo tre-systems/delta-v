@@ -110,13 +110,23 @@ export interface LobbyViewDeps {
   onlineSignal?: { readonly value: boolean };
 }
 
+const fleetActionCredits = Array.isArray(SCENARIOS.fleetAction.startingCredits)
+  ? SCENARIOS.fleetAction.startingCredits
+  : [
+      SCENARIOS.fleetAction.startingCredits ?? 0,
+      SCENARIOS.fleetAction.startingCredits ?? 0,
+    ];
+
 const ASYMMETRIC_SCENARIO_SIDES: Partial<
   Record<string, readonly [string, string]>
 > = {
   blockade: ['Packet', 'Corvette'],
   escape: ['Pilgrims', 'Enforcers'],
   convoy: ['Convoy', 'Pirates'],
-  fleetAction: ['Mars (600 MC)', 'Venus (400 MC)'],
+  fleetAction: [
+    `Mars (${fleetActionCredits[0]} MC)`,
+    `Venus (${fleetActionCredits[1]} MC)`,
+  ],
   interplanetaryWar: ['Terra', 'Mars'],
 };
 

@@ -719,8 +719,12 @@ const compareTargets = (
   return 0;
 };
 
-const scoreShipTarget = (attacker: Ship, target: Ship): ScoredCombatTarget => {
-  const rangeMod = computeRangeModToTarget(attacker, target);
+const scoreShipTarget = (
+  attacker: Ship,
+  target: Ship,
+  map: SolarSystemMap,
+): ScoredCombatTarget => {
+  const rangeMod = computeRangeModToTarget(attacker, target, map);
   const velocityMod = computeVelocityModToTarget(attacker, target);
   const totalMod = rangeMod + velocityMod;
   const odds = computeOdds(
@@ -740,8 +744,9 @@ const scoreShipTarget = (attacker: Ship, target: Ship): ScoredCombatTarget => {
 const scoreOrdnanceTarget = (
   attacker: Ship,
   target: Ordnance,
+  map: SolarSystemMap,
 ): ScoredCombatTarget => {
-  const rangeMod = computeRangeModToTarget(attacker, target);
+  const rangeMod = computeRangeModToTarget(attacker, target, map);
   const velocityMod = computeVelocityModToTarget(attacker, target);
   const totalMod = rangeMod + velocityMod;
 
@@ -790,7 +795,7 @@ export const findPreferredTarget = (
   let best: ScoredCombatTarget | null = null;
 
   for (const ship of enemyShips) {
-    const scored = scoreShipTarget(attacker, ship);
+    const scored = scoreShipTarget(attacker, ship, map);
 
     if (best === null || compareTargets(scored, best) < 0) {
       best = scored;
@@ -798,7 +803,7 @@ export const findPreferredTarget = (
   }
 
   for (const nuke of enemyNukes) {
-    const scored = scoreOrdnanceTarget(attacker, nuke);
+    const scored = scoreOrdnanceTarget(attacker, nuke, map);
 
     if (best === null || compareTargets(scored, best) < 0) {
       best = scored;

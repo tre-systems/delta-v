@@ -33,6 +33,7 @@ export type UIEvent =
   | { type: 'skipShip' }
   | { type: 'confirm' }
   | { type: 'landFromOrbit' }
+  | { type: 'toggleOverload' }
   | { type: 'selectFleet' }
   | { type: 'launchOrdnance'; ordType: OrdnanceType }
   | { type: 'emplaceBase' }
@@ -69,6 +70,7 @@ export const ACTION_BUTTON_BINDINGS = [
   { id: 'skipShipBtn', event: { type: 'skipShip' } },
   { id: 'confirmBtn', event: { type: 'confirm' } },
   { id: 'landFromOrbitBtn', event: { type: 'landFromOrbit' } },
+  { id: 'overloadBtn', event: { type: 'toggleOverload' } },
   { id: 'selectFleetBtn', event: { type: 'selectFleet' } },
   {
     id: 'launchMineBtn',

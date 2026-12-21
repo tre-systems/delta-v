@@ -289,7 +289,10 @@ describe('MatchmakerDO additional coverage', () => {
     await matchmaker.fetch(
       new Request('https://matchmaker.internal/enqueue', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          [QUICK_MATCH_VERIFIED_AGENT_HEADER]: '1',
+        },
         body: JSON.stringify({
           scenario: 'duel',
           player: {
@@ -303,7 +306,10 @@ describe('MatchmakerDO additional coverage', () => {
     const sandboxA = await matchmaker.fetch(
       new Request('https://matchmaker.internal/enqueue', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          [QUICK_MATCH_VERIFIED_AGENT_HEADER]: '1',
+        },
         body: JSON.stringify({
           scenario: 'duel',
           agentSandbox: true,
@@ -323,7 +329,10 @@ describe('MatchmakerDO additional coverage', () => {
     const sandboxB = await matchmaker.fetch(
       new Request('https://matchmaker.internal/enqueue', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          [QUICK_MATCH_VERIFIED_AGENT_HEADER]: '1',
+        },
         body: JSON.stringify({
           scenario: 'duel',
           unrated: true,

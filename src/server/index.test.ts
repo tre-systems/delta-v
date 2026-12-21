@@ -1725,7 +1725,7 @@ describe('/create rate limiting', () => {
     expect(response.headers.get('Retry-After')).toBe('60');
   });
 
-  it('bypasses create rate limiting for loopback requests', async () => {
+  it('does not bypass create rate limiting for loopback requests without DEV_MODE', async () => {
     const limiter = {
       limit: vi.fn(async () => ({ success: false })),
     };
@@ -1733,24 +1733,21 @@ describe('/create rate limiting', () => {
       CREATE_RATE_LIMITER: limiter,
     });
 
-    for (let i = 0; i < 8; i++) {
-      const response = await worker.fetch(
-        new Request('http://127.0.0.1:8787/create', {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'cf-connecting-ip': '127.0.0.1',
-          },
-          body: JSON.stringify({ scenario: 'escape' }),
-        }),
-        env as unknown as Env,
-        mockCtx(),
-      );
+    const response = await worker.fetch(
+      new Request('http://127.0.0.1:8787/create', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'cf-connecting-ip': '127.0.0.1',
+        },
+        body: JSON.stringify({ scenario: 'escape' }),
+      }),
+      env as unknown as Env,
+      mockCtx(),
+    );
 
-      expect(response.status).toBe(200);
-    }
-
-    expect(limiter.limit).not.toHaveBeenCalled();
+    expect(response.status).toBe(429);
+    expect(limiter.limit).toHaveBeenCalledTimes(1);
   });
 
   it('bypasses IP rate limiting in DEV_MODE for local e2e runs', async () => {

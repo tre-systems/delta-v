@@ -68,10 +68,12 @@ export const describeCandidate = (action: C2S, index: number): string => {
       const burns = action.orders
         .map((o) => {
           const course = (() => {
+            if (o.land && o.burn === null) return `${o.shipId}: land`;
             if (o.burn === null) return `${o.shipId}: coast`;
             const dir = DIRECTION_NAMES[o.burn] ?? `dir${o.burn}`;
             const overload = o.overload !== null ? ' +overload' : '';
-            return `${o.shipId}: burn ${dir}${overload}`;
+            const landTag = o.land ? ' [land]' : '';
+            return `${o.shipId}: burn ${dir}${overload}${landTag}`;
           })();
           const ignoredWeakGravity = Object.entries(o.weakGravityChoices ?? {})
             .filter(([, ignored]) => ignored)

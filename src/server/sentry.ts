@@ -55,6 +55,32 @@ function beforeSend(event: ErrorEvent, _hint: EventHint): ErrorEvent {
     }
     event.request.cookies = undefined;
     event.request.data = undefined;
+    if (event.request.url) {
+      try {
+        const parsed = new URL(event.request.url);
+        for (const param of ['playerToken', 'token', 'agentSecret']) {
+          if (parsed.searchParams.has(param)) {
+            parsed.searchParams.set(param, '[Filtered]');
+          }
+        }
+        event.request.url = parsed.toString();
+      } catch {
+        // Leave non-URL strings untouched
+      }
+    }
+    if (typeof event.request.query_string === 'string') {
+      const qs = new URLSearchParams(event.request.query_string);
+      let mutated = false;
+      for (const param of ['playerToken', 'token', 'agentSecret']) {
+        if (qs.has(param)) {
+          qs.set(param, '[Filtered]');
+          mutated = true;
+        }
+      }
+      if (mutated) {
+        event.request.query_string = qs.toString();
+      }
+    }
   }
 
   if (event.extra) {

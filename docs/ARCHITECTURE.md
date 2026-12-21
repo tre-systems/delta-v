@@ -103,7 +103,7 @@ flowchart LR
 
 ### Sequential I-Go-You-Go Turn Flow
 
-Delta-V uses **I-Go-You-Go** turns (only `fleetBuilding` is simultaneous): the active player completes `astrogation` → `ordnance` → `logistics` → `combat`, then turn control passes to the opponent.
+Delta-V uses **I-Go-You-Go** turns (only `fleetBuilding` is simultaneous): the active player completes `astrogation` → `ordnance` → `combat` → `logistics`, then turn control passes to the opponent.
 
 ```mermaid
 stateDiagram-v2
@@ -111,13 +111,14 @@ stateDiagram-v2
   [*] --> astrogation : fixed-fleet scenarios
   fleetBuilding --> astrogation : both seats send fleetReady
   astrogation --> ordnance : active player submits burns & movement resolves
-  astrogation --> logistics : no launchable ordnance
-  astrogation --> combat : no ordnance or logistics
+  astrogation --> combat : no launchable ordnance
+  astrogation --> logistics : no ordnance or combat
   astrogation --> astrogation : next player's turn (no follow-up phases)
-  ordnance --> logistics : launches / skipOrdnance
-  ordnance --> combat : no logistics
-  logistics --> combat : transfers / skipLogistics
-  combat --> astrogation : combat / endCombat / skipCombat (active player flips)
+  ordnance --> combat : launches / skipOrdnance
+  ordnance --> logistics : no combat
+  combat --> logistics : combat / endCombat / skipCombat (if transfers eligible)
+  combat --> astrogation : no logistics (active player flips)
+  logistics --> astrogation : transfers / skipLogistics (active player flips)
   astrogation --> gameOver : victory condition met
   combat --> gameOver : victory condition met
 ```

@@ -550,7 +550,6 @@ const devastateNukeHex = (
   map: SolarSystemMap,
   engineEvents?: EngineEvent[],
   options?: {
-    sourceShipProtectedThisTurn?: boolean;
     includeMovingEntryShips?: boolean;
   },
 ): void => {
@@ -567,9 +566,6 @@ const devastateNukeHex = (
 
   const affectedShips = state.ships.filter((ship) => {
     if (ship.lifecycle === 'destroyed') return false;
-    if (options?.sourceShipProtectedThisTurn && ship.id === ord.sourceShipId) {
-      return false;
-    }
     if (hexEqual(ship.position, hex)) {
       return true;
     }
@@ -640,6 +636,7 @@ const resolveOrdnancePathDetonation = (
   ord: Ordnance,
   state: GameState,
   shipPathsById: ReadonlyMap<string, { q: number; r: number }[]>,
+  movedOrdnancePathsById: ReadonlyMap<string, { q: number; r: number }[]>,
   finalPath: { q: number; r: number }[],
   events: MovementEvent[],
   map: SolarSystemMap,
@@ -683,13 +680,22 @@ const resolveOrdnancePathDetonation = (
       return shipOccupiesHexForOrdnance(ship, pathHex, shipPathsById, false);
     });
 
-    const contactedOrdnance = state.ordnance.filter(
-      (other) =>
-        other.id !== ord.id &&
-        other.lifecycle !== 'destroyed' &&
-        (!isStartHex || other.owner !== ord.owner) &&
-        hexEqual(other.position, pathHex),
-    );
+    const contactedOrdnance = state.ordnance.filter((other) => {
+      if (other.id === ord.id || other.lifecycle === 'destroyed') {
+        return false;
+      }
+      if (isStartHex && other.owner === ord.owner) {
+        return false;
+      }
+      const otherPath = movedOrdnancePathsById.get(other.id);
+      if (otherPath) {
+        return otherPath.some(
+          (coord, j) =>
+            !(j === 0 && other.owner === ord.owner) && hexEqual(coord, pathHex),
+        );
+      }
+      return hexEqual(other.position, pathHex);
+    });
 
     if (contactedShips.length > 0 || contactedOrdnance.length > 0) {
       if (ord.type === 'nuke') {
@@ -701,7 +707,6 @@ const resolveOrdnancePathDetonation = (
           events,
           map,
           engineEvents,
-          { sourceShipProtectedThisTurn },
         );
         return pathHex;
       }
@@ -740,7 +745,6 @@ const resolveOrdnancePathDetonation = (
           events,
           map,
           engineEvents,
-          { sourceShipProtectedThisTurn },
         );
         return entryHex;
       }
@@ -760,7 +764,6 @@ const resolveOrdnancePathDetonation = (
           events,
           map,
           engineEvents,
-          { sourceShipProtectedThisTurn },
         );
         return pathHex;
       }
@@ -784,7 +787,6 @@ const resolveOrdnancePathDetonation = (
         events,
         map,
         engineEvents,
-        { sourceShipProtectedThisTurn },
       );
       return pathHex;
     }
@@ -914,6 +916,10 @@ export const moveOrdnance = (
     movedOrdnance.push({ ord, from, finalDest, finalPath });
   }
 
+  const movedOrdnancePathsById = new Map(
+    movedOrdnance.map(({ ord, finalPath }) => [ord.id, finalPath] as const),
+  );
+
   for (const { ord, from, finalDest, finalPath } of movedOrdnance) {
     if (ord.lifecycle === 'destroyed') {
       ordnanceMovements.push({
@@ -932,6 +938,7 @@ export const moveOrdnance = (
       ord,
       state,
       shipPathsById,
+      movedOrdnancePathsById,
       finalPath,
       events,
       map,
@@ -956,6 +963,7 @@ export const moveOrdnance = (
     });
 
     if (detonated) {
+      ord.position = movementTo;
       ord.lifecycle = 'destroyed';
       continue;
     }

@@ -129,7 +129,12 @@ export const applyResponseHeaders = (
     );
   }
 
-  if (isPublicCorsRoute(url.pathname, request.method)) {
+  if (
+    isPublicCorsRoute(url.pathname, request.method) &&
+    !(
+      url.pathname.startsWith('/replay/') && url.searchParams.has('playerToken')
+    )
+  ) {
     const publicCorsHeaders = buildPublicCorsHeaders();
     for (const [key, value] of Object.entries(publicCorsHeaders)) {
       if (!headers.has(key)) {

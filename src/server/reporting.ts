@@ -176,11 +176,16 @@ export const checkWindowedRateLimit = (
 ): boolean => {
   const now = Date.now();
 
-  if (map.size > maxKeys) {
+  if (map.size >= maxKeys && !map.has(key)) {
     for (const [currentKey, value] of map) {
       if (now - value.windowStart >= windowMs) {
         map.delete(currentKey);
       }
+    }
+    while (map.size >= maxKeys) {
+      const oldestKey = map.keys().next().value;
+      if (oldestKey === undefined) break;
+      map.delete(oldestKey);
     }
   }
 

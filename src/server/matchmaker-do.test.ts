@@ -316,7 +316,10 @@ describe('MatchmakerDO', () => {
     await matchmaker.fetch(
       new Request('https://matchmaker.internal/enqueue', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Delta-V-Verified-Agent-Key': '1',
+        },
         body: JSON.stringify({
           player: {
             playerKey: 'agent_bot12345',

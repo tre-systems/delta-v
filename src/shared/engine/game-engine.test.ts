@@ -484,7 +484,7 @@ describe('resupply on landing', () => {
     // Take off first (uses 1 fuel)
     const ship = initialState.ships[0];
     const orders: AstrogationOrder[] = [
-      { shipId: ship.id, burn: 0, overload: null },
+      { shipId: ship.id, burn: 0, overload: null, land: true },
     ];
     const result = processAstrogation(
       initialState,
@@ -515,7 +515,7 @@ describe('resupply on landing', () => {
     result.state.activePlayer = 0;
     result.state.phase = 'astrogation';
     const landingOrders: AstrogationOrder[] = [
-      { shipId: movedShip.id, burn: 0, overload: null },
+      { shipId: movedShip.id, burn: 0, overload: null, land: true },
     ];
     const landResult = processAstrogation(
       result.state,
@@ -580,7 +580,7 @@ describe('resupply on landing', () => {
   it('does not resupply when landing at an unowned base', () => {
     const ship = initialState.ships[0];
     const orders: AstrogationOrder[] = [
-      { shipId: ship.id, burn: 0, overload: null },
+      { shipId: ship.id, burn: 0, overload: null, land: true },
     ];
     const result = processAstrogation(
       initialState,
@@ -612,7 +612,7 @@ describe('resupply on landing', () => {
     const landResult = processAstrogation(
       result.state,
       0,
-      [{ shipId: movedShip.id, burn: 0, overload: null }],
+      [{ shipId: movedShip.id, burn: 0, overload: null, land: true }],
       map,
       Math.random,
     );
@@ -640,7 +640,7 @@ describe('victory conditions', () => {
       },
     ];
     const orders: AstrogationOrder[] = [
-      { shipId: ship.id, burn: 0, overload: null },
+      { shipId: ship.id, burn: 0, overload: null, land: true },
     ];
     const result = processAstrogation(
       initialState,
@@ -1451,8 +1451,9 @@ describe('ordnance system', () => {
       ordnanceId: 'ord0',
       ordnanceType: 'nuke',
       hex: { q: aq, r: ar },
+      targetShipId: 'p0s0',
       roll: 0,
-      damageType: 'none',
+      damageType: 'eliminated',
       disabledTurns: 0,
     });
     expect(result.engineEvents).toContainEqual({
@@ -2525,7 +2526,7 @@ describe('Edge cases', () => {
     // Process a legal orbital landing burn.
     const orders: AstrogationOrder[] = blockadeState.ships
       .filter((s) => s.owner === 0)
-      .map((s) => ({ shipId: s.id, burn: 0, overload: null }));
+      .map((s) => ({ shipId: s.id, burn: 0, overload: null, land: true }));
     const result = resolveAstrogationMovement(blockadeState, 0, orders);
     expect(result.state.phase).toBe('gameOver');
     expect(result.state.outcome?.winner).toBe(0);

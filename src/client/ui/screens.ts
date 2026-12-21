@@ -376,7 +376,11 @@ const buildSummaryItems = (stats: GameOverStatsLike): GameOverSummaryItem[] => {
     {
       label: spectator ? 'Fleet 1' : 'Your fleet',
       value: `${stats.myShipsAlive}/${stats.myShipsTotal} survived`,
-      tone: spectator ? 'accent' : 'success',
+      tone: spectator
+        ? 'accent'
+        : stats.myShipsAlive === 0
+          ? 'warning'
+          : 'success',
     },
     {
       label: spectator ? 'Fleet 2' : 'Enemy fleet',

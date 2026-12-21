@@ -28,17 +28,10 @@ interface MatchesPageResponse {
   nextBefore: number | null;
 }
 
+import { track } from './telemetry';
+
 const getScenarioLabel = (scenario: string): string =>
   isValidScenario(scenario) ? SCENARIOS[scenario].name : scenario;
-
-const track = (event: string, props: Record<string, unknown> = {}): void => {
-  fetch('/telemetry', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ event, ...props }),
-    keepalive: true,
-  }).catch(() => {});
-};
 
 const formatDate = (ms: number): string => {
   const d = new Date(ms);

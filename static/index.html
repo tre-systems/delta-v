@@ -279,6 +279,7 @@
         <button id="skipShipBtn" data-testid="skipShipBtn" class="btn btn-skip" hidden><svg class="btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="5 4 15 12 5 20 5 4"/><line x1="19" y1="5" x2="19" y2="19"/></svg><span class="btn-label"><span class="btn-label-extra">SKIP </span>SHIP</span></button>
         <button id="confirmBtn" data-testid="confirmBtn" class="btn btn-confirm" hidden><svg class="btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg><span class="btn-label">CONFIRM</span></button>
         <button id="landFromOrbitBtn" class="btn btn-action" hidden><svg class="btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12"/><polyline points="6 11 12 17 18 11"/><line x1="4" y1="21" x2="20" y2="21"/></svg><span class="btn-label">LAND</span></button>
+        <button id="overloadBtn" class="btn btn-action" hidden><svg class="btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg><span class="btn-label">OVERLOAD</span></button>
         <button id="selectFleetBtn" data-testid="selectFleetBtn" class="btn btn-action" hidden title="Select your whole fleet, then click a destination hex to steer them together"><svg class="btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="12 2 15 8 12 6 9 8 12 2"/><polygon points="5 12 8 18 5 16 2 18 5 12"/><polygon points="19 12 22 18 19 16 16 18 19 12"/></svg><span class="btn-label"><span class="btn-label-extra">SELECT </span>FLEET</span></button>
         <button id="launchMineBtn" class="btn btn-ordnance" hidden><svg class="btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><line x1="12" y1="2" x2="12" y2="6"/><line x1="12" y1="18" x2="12" y2="22"/><line x1="2" y1="12" x2="6" y2="12"/><line x1="18" y1="12" x2="22" y2="12"/><line x1="4.9" y1="4.9" x2="7.1" y2="7.1"/><line x1="16.9" y1="16.9" x2="19.1" y2="19.1"/><line x1="4.9" y1="19.1" x2="7.1" y2="16.9"/><line x1="16.9" y1="7.1" x2="19.1" y2="4.9"/></svg><span class="btn-label">MINE</span></button>
         <button id="launchTorpedoBtn" class="btn btn-ordnance" hidden><svg class="btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="3" y1="12" x2="17" y2="12"/><polyline points="13 6 19 12 13 18"/><polyline points="3 8 5 12 3 16"/></svg><span class="btn-label">TORPEDO</span></button>
@@ -411,6 +412,7 @@
   <!-- Help overlay -->
   <div id="helpOverlay" data-testid="helpOverlay" class="screen screen-page" hidden tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="helpTitle" aria-describedby="helpIntro">
     <div class="menu-content help-content">
+      <button type="button" id="helpCloseTopBtn" class="help-close-top-btn" aria-label="Close help">&times;</button>
       <h2 id="helpTitle" class="scenario-title" tabindex="-1">How to Play</h2>
       <p id="helpIntro" class="help-intro">Tactical hex-based space combat. Plot burns, ride gravity, and outfly the enemy.</p>
 
@@ -443,7 +445,7 @@
         <div class="help-section">
           <div class="help-row">Ships maintain <strong>velocity</strong> — they drift in the same direction every turn unless you burn.</div>
           <div class="help-row">A <strong>burn</strong> costs 1 fuel and shifts velocity by 1 hex. Click/tap an arrow around your drift hex (or press 1–6) to choose.</div>
-          <div class="help-row"><strong>Moving a fleet</strong>: tap <strong>SELECT FLEET</strong> (or Shift-click ships to group them), then click a destination hex — every selected ship steers toward it in one move. A number badge marks hexes holding several ships.</div>
+          <div class="help-row"><strong>Moving a fleet</strong>: tap <strong>SELECT FLEET</strong><span class="keyboard-only"> (or Shift-click ships to group them)</span>, then <span class="touch-only">tap</span><span class="keyboard-only">click</span> a destination hex — every selected ship steers toward it in one move. A number badge marks hexes holding several ships.</div>
           <div class="help-row">Warships can <strong>overload</strong>: spend 2 fuel total for a 2-hex velocity change in one turn (once per stopover).</div>
           <div class="help-row">Out of fuel? You still drift — you just can't change course.</div>
           <div class="help-row">Ships that drift off the map are <strong>eliminated</strong>.</div>
@@ -643,9 +645,9 @@
         <div class="help-section">
           <div class="help-row"><span class="help-key">Fleet wiped out</span>Eliminate all enemy ships — used in most combat scenarios</div>
           <div class="help-row"><span class="help-key">Land on target</span>Reach and land on the designated planet (Bi-Planetary, Blockade Runner)</div>
-          <div class="help-row"><span class="help-key">Escort</span>Land on the target planet with passengers aboard (Convoy, Evacuation)</div>
+          <div class="help-row"><span class="help-key">Escort</span>Land on the target planet with passengers aboard (Convoy)</div>
           <div class="help-row"><span class="help-key">Escape</span>Pilgrim transports flee past Jupiter — Enforcers win by capturing or destroying the fugitive ship (Escape)</div>
-          <div class="help-row"><span class="help-key">Grand Tour</span>Visit Sol, Mercury, Venus, Terra, Mars, Jupiter, Io, and Callisto then return home first (no combat)</div>
+          <div class="help-row"><span class="help-key">Grand Tour</span>Visit Sol, Mercury, Venus, Terra, and Mars then return home first (no combat)</div>
         </div>
       </div>
 
@@ -746,6 +748,7 @@
           <div class="help-row touch-only"><span class="help-key">Tap arrow</span> Set burn</div>
           <div class="help-row keyboard-only"><span class="help-key">Click arrow / 1-6</span> Set burn</div>
           <div class="help-row keyboard-only"><span class="help-key">Shift+1-6</span> Toggle overload</div>
+          <div class="help-row keyboard-only"><span class="help-key">G</span> Toggle weak gravity</div>
           <div class="help-row keyboard-only"><span class="help-key">0</span> Clear burn</div>
           <div class="help-row keyboard-only"><span class="help-key">X</span> Skip ship (drift)</div>
           <div class="help-row keyboard-only"><span class="help-key">Tab</span> Cycle ships</div>
@@ -768,6 +771,7 @@
           <div class="help-row keyboard-only"><span class="help-key">[ / ]</span> Previous / next target</div>
           <div class="help-row keyboard-only"><span class="help-key">{ / }</span> Previous / next attacker</div>
           <div class="help-row keyboard-only"><span class="help-key">Pad D-pad</span> Cycle targets / attackers</div>
+          <div class="help-row keyboard-only"><span class="help-key">0</span> Reset attack strength</div>
           <div class="help-row keyboard-only"><span class="help-key">Enter</span> Attack target / end combat</div>
           <div class="help-row keyboard-only"><span class="help-key">Esc</span> Clear target</div>
         </div>

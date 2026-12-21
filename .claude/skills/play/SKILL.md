@@ -101,8 +101,8 @@ Optional: send one brief sporting chat at match start via `delta_v_send_chat({ m
 - **`fleetBuilding` (simultaneous):** send `{ "type": "fleetReady", "purchases": [] }` (or candidate purchases) once when `agentReady.actionable === true`, then wait for opponent.
 - **`astrogation` (sequential):** `{ "type": "astrogation", "orders": [{ "shipId": "p0s0", "burn": 0..5 | null, "overload": 0..5 | null }] }`. Include an order for every non-destroyed ship you own (disabled ships use `burn: null`).
 - **`ordnance` (sequential):** `{ "type": "ordnance", "launches": [{ "shipId": "p0s0", "ordnanceType": "torpedo" | "mine" | "nuke", "torpedoAccel"?: 0..5, "torpedoAccelSteps"?: 1 | 2 }] }` or `{ "type": "skipOrdnance" }`.
-- **`logistics` (sequential):** `{ "type": "logistics", "transfers": [...] }` or `{ "type": "skipLogistics" }`.
 - **`combat` (sequential):** `{ "type": "combat", "attacks": [{ "attackerIds": ["p0s0"], "targetId": "p1s0", "targetType": "ship" | "ordnance", "attackStrength": null }] }` or `{ "type": "skipCombat" }`.
+- **`logistics` (sequential):** `{ "type": "logistics", "transfers": [...] }` or `{ "type": "skipLogistics" }`.
 
 ## Tactical Quick Reference
 

@@ -401,9 +401,10 @@ export const assessNukeBallisticToEnemy = (
 const groupedAntiNukeVolleyDestroyProbability = (
   attackers: Ship[],
   target: Pick<Ship | Ordnance, 'position' | 'velocity'>,
+  map: SolarSystemMap,
 ): number => {
   if (attackers.length === 0) return 0;
-  const rangeMod = computeGroupRangeModToTarget(attackers, target);
+  const rangeMod = computeGroupRangeModToTarget(attackers, target, map);
   const velocityMod = computeGroupVelocityModToTarget(attackers, target);
   let destroyOutcomes = 0;
   for (let die = 1; die <= 6; die++) {
@@ -439,7 +440,11 @@ const estimateNukeReachSurvival = (
       canAttack(s) &&
       hasLineOfSightToTarget(s, synthetic, map),
   );
-  const pVolley = groupedAntiNukeVolleyDestroyProbability(attackers, synthetic);
+  const pVolley = groupedAntiNukeVolleyDestroyProbability(
+    attackers,
+    synthetic,
+    map,
+  );
   const pSurvive = 1 - pVolley;
   const volleyCount = Math.min(5, Math.max(1, Math.ceil(turnsToIntercept)));
   return pSurvive ** volleyCount;

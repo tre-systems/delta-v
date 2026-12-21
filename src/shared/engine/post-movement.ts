@@ -155,6 +155,8 @@ export const checkCapture = (
 
       if (target.control === 'captured') continue;
 
+      if (target.baseStatus === 'emplaced') continue;
+
       if (!hexEqual(captor.position, target.position)) {
         continue;
       }
@@ -203,6 +205,8 @@ export const checkOrbitalBaseResupply = (
     (s) =>
       s.owner === playerId &&
       s.lifecycle !== 'destroyed' &&
+      s.control === 'own' &&
+      s.damage.disabledTurns === 0 &&
       s.baseStatus === 'emplaced' &&
       s.type === 'orbitalBase',
   );

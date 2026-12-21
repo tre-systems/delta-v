@@ -192,6 +192,7 @@ const checkLanding = (
   fuelSpent: number,
   map: SolarSystemMap,
   destroyedBases: Set<HexKey>,
+  land: boolean,
 ): string | null => {
   // A ship that's currently landed must take off first —
   // it can't hop directly to another base in the same turn
@@ -220,13 +221,14 @@ const checkLanding = (
         return hex.base.bodyName;
       }
 
-      return canLandAtPlanetaryBase(
-        ship,
-        hex.base.bodyName,
-        fuelSpent,
-        map,
-        destroyedBases,
-      )
+      return land &&
+        canLandAtPlanetaryBase(
+          ship,
+          hex.base.bodyName,
+          fuelSpent,
+          map,
+          destroyedBases,
+        )
         ? hex.base.bodyName
         : null;
     }
@@ -518,6 +520,7 @@ const computeNormalCourse = ({
     fuelSpent,
     map,
     destroyedBases,
+    land,
   );
   const crash = checkCrash(finalPath, map, landedAt);
 

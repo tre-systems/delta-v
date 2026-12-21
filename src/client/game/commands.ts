@@ -8,6 +8,7 @@ export type GameCommand =
   | { type: 'confirmOrders' }
   | { type: 'undoBurn' }
   | { type: 'landFromOrbit' }
+  | { type: 'toggleOverload' }
   | { type: 'setBurnDirection'; shipId?: string; direction: number | null }
   | { type: 'setOverloadDirection'; shipId: string; direction: number | null }
   | {

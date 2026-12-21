@@ -289,7 +289,7 @@ its balance is being tuned.
 ### Grand Tour (race)
 
 - Each player starts with a corvette at a different habitable world.
-- Must pass through at least one gravity hex of each checkpoint body (Sol, Mercury, Venus, Terra, Luna, Mars, Jupiter, Io, Callisto) and return to land at the starting world.
+- Must pass through at least one gravity hex of each checkpoint body (Sol, Mercury, Venus, Terra, Mars) and return to land at the starting world.
 - No combat — pure navigation and gravity management.
 - Shared bases at Terra, Venus, Mars, and Callisto.
 - Starting player is randomized at game creation to avoid a fixed turn-order edge in the race.
@@ -304,7 +304,7 @@ its balance is being tuned.
 
 ### Lunar Evacuation (escort)
 
-- Evacuees (transport + corvette + frigate from Luna) vs Interceptor (corsair from Terra).
+- Evacuees (transport + corvette + frigate from Ceres) vs Interceptor (corsair from Terra).
 - Logistics and passenger-rescue rules enabled.
 - Victory requires landing survivors at Terra.
 - If no colonists survive on any evacuee ship, the interceptor wins immediately.
@@ -317,13 +317,13 @@ its balance is being tuned.
 
 ### Fleet Action
 
-- Fleet-building battle with asymmetric starting budgets (600 MC vs 400 MC) and a tuned first-player order for a shorter balanced clash.
+- Fleet-building battle with asymmetric starting budgets (520 MC vs 480 MC) and a tuned first-player order for a shorter balanced clash.
 - Full combined-arms engagement.
 
 ### Interplanetary War
 
 - Tuned fleet-building war using Terran vs Rebel roles from the rulebook.
-- Both sides receive 850 MC, a smaller MegaCredit budget than the full paper campaign.
+- Both sides receive 1200 MC, a smaller MegaCredit budget than the full paper campaign.
 - Strategic home-base positioning and mixed-fleet combat.
 
 Scenario definition shape and `ScenarioRules` flags: [PROTOCOL.md#scenario-definition](./PROTOCOL.md#scenario-definition). Gameplay verification per scenario: [TESTING.md#3-scenario-smoke-checks](./TESTING.md#3-scenario-smoke-checks).

@@ -253,15 +253,21 @@ export const handleReplayRequest = async (
     });
   }
 
-  await deps.touchInactivity();
+  if (viewerId !== 'spectator') {
+    await deps.touchInactivity();
+  }
 
-  // Completed matches are immutable — cache aggressively at the CDN (1 hour)
-  // with a short browser cache (1 minute). Mid-match timelines stay uncached.
+  // Completed public spectator replays are immutable — cache at the CDN.
+  // Token-authenticated player replays stay private because they can include
+  // seat-scoped hidden identity fields.
   const lastEntry = timeline.entries.at(-1);
   const terminal = lastEntry?.message.state.phase === 'gameOver';
-  const cacheControl = terminal
-    ? 'public, max-age=60, s-maxage=3600'
-    : 'no-store';
+  const cacheControl =
+    viewerId !== 'spectator'
+      ? 'private, no-store'
+      : terminal
+        ? 'public, max-age=60, s-maxage=3600'
+        : 'no-store';
 
   return Response.json(timeline, {
     headers: { 'Cache-Control': cacheControl },
@@ -384,7 +390,6 @@ export const handleGameDoFetch = async (
         state: spectatorState,
       });
     }
-    await deps.touchInactivity();
     return new Response(null, {
       status: 101,
       webSocket: client,

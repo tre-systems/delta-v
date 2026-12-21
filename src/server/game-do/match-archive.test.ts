@@ -714,20 +714,20 @@ describe('match archival', () => {
       1,
       'SELECT game_id FROM match_archive WHERE completed_at < ? ORDER BY completed_at ASC LIMIT ?',
     );
-    expect(bindFn).toHaveBeenNthCalledWith(1, expect.any(Number), 128);
-    expect(r2.delete).toHaveBeenCalledWith(['matches/OLD-m1.json']);
+    expect(bindFn).toHaveBeenNthCalledWith(1, expect.any(Number), 50);
     expect(db.prepare).toHaveBeenNthCalledWith(
       2,
       'DELETE FROM match_archive WHERE game_id IN (?)',
     );
     expect(bindFn).toHaveBeenNthCalledWith(2, 'OLD-m1');
+    expect(r2.delete).toHaveBeenCalledWith(['matches/OLD-m1.json']);
     expect(result).toEqual({ deletedRows: 1, deletedObjects: 1 });
     expect(r2.objects.has('matches/OLD-m1.json')).toBe(false);
     expect(r2.objects.has('matches/NEW-m1.json')).toBe(true);
     expect(cutoff).toBeLessThan(now);
   });
 
-  it('keeps D1 rows when deleting expired R2 objects fails', async () => {
+  it('deletes D1 rows first and reports partial progress when R2 delete fails', async () => {
     const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
     const r2 = {
       delete: vi.fn(async () => {
@@ -752,9 +752,9 @@ describe('match archival', () => {
       MATCH_ARCHIVE_RETENTION_MS,
     );
 
+    expect(runFn).toHaveBeenCalledTimes(1);
     expect(r2.delete).toHaveBeenCalledWith(['matches/OLD-m2.json']);
-    expect(runFn).not.toHaveBeenCalled();
-    expect(result).toEqual({ deletedRows: 0, deletedObjects: 0 });
+    expect(result).toEqual({ deletedRows: 1, deletedObjects: 0 });
     expect(errorSpy).toHaveBeenCalled();
     errorSpy.mockRestore();
   });

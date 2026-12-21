@@ -31,6 +31,7 @@ export interface HUDView {
   launchTorpedo: UIButtonView;
   launchNuke: UIButtonView;
   landFromOrbit: UIButtonView;
+  overload: UIButtonView;
   selectFleet: { visible: boolean; active: boolean };
   emplaceBase: UIButtonView;
   nextOrdnance: UILabelButtonView;
@@ -64,6 +65,8 @@ export interface AstrogationContext {
   selectedShipInOrbit?: boolean;
   selectedShipLandingBody?: string | null;
   selectedShipLandingSet?: boolean;
+  selectedShipOverloadEligible?: boolean;
+  selectedShipOverloadSet?: boolean;
   allShipsAcknowledged: boolean;
   multipleShipsAlive: boolean;
   hasSelection: boolean;
@@ -430,6 +433,25 @@ export const buildHUDView = (input: HUDInput): HUDView => {
             label: astrogationCtx.selectedShipLandingSet
               ? `LANDING: ${(astrogationCtx.selectedShipLandingBody ?? 'destination').toUpperCase()}`
               : `LAND: ${(astrogationCtx.selectedShipLandingBody ?? 'destination').toUpperCase()}`,
+          }
+        : createHiddenButton(),
+
+    overload:
+      isMyTurn &&
+      phase === 'astrogation' &&
+      astrogationCtx.selectedShipOverloadEligible &&
+      !astrogationCtx.selectedShipLanded &&
+      !astrogationCtx.selectedShipLandingSet
+        ? {
+            visible: true,
+            disabled: false,
+            opacity: astrogationCtx.selectedShipOverloadSet ? '1' : '0.78',
+            title: astrogationCtx.selectedShipOverloadSet
+              ? 'Overload active (+1 extra burn in same direction, 2 fuel total) \u2014 click to cancel'
+              : 'Toggle overload (+1 extra burn in same direction, 2 fuel total, once per resupply)',
+            label: astrogationCtx.selectedShipOverloadSet
+              ? 'OVERLOAD ON'
+              : 'OVERLOAD',
           }
         : createHiddenButton(),
 

@@ -1,3 +1,4 @@
+import { SHIP_STATS } from '../../shared/constants';
 import {
   getOrderableShipsForPlayer,
   isOrderableShip,
@@ -205,6 +206,25 @@ const astrogationHandlers = {
     deps.ctx.planningState.setShipOverload(cmd.shipId, cmd.direction);
     playSelect();
   },
+  toggleOverload: (deps) => {
+    const gameState = deps.ctx.getGameState();
+    const shipId = deps.ctx.planningState.selectedShipId;
+    if (!gameState || !shipId) return;
+    const ship = gameState.ships.find((s) => s.id === shipId);
+    if (!ship || ship.lifecycle !== 'active' || ship.damage.disabledTurns > 0) {
+      return;
+    }
+    const stats = SHIP_STATS[ship.type];
+    if (!stats?.canOverload || ship.overloadUsed || ship.fuel < 2) return;
+    const burn = deps.ctx.planningState.burns.get(shipId) ?? null;
+    if (burn === null) return;
+    const current = deps.ctx.planningState.overloads.get(shipId) ?? null;
+    deps.ctx.planningState.setShipOverload(
+      shipId,
+      current === null ? burn : null,
+    );
+    playSelect();
+  },
   setWeakGravityChoices: (deps, cmd) =>
     deps.ctx.planningState.setShipWeakGravityChoices(cmd.shipId, cmd.choices),
   clearSelectedBurn: (deps) => clearSelectedBurn(deps.astrogationDeps),
@@ -215,6 +235,7 @@ const astrogationHandlers = {
   | 'landFromOrbit'
   | 'setBurnDirection'
   | 'setOverloadDirection'
+  | 'toggleOverload'
   | 'setWeakGravityChoices'
   | 'clearSelectedBurn'
   | 'skipShipBurn'

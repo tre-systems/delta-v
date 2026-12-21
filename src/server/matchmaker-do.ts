@@ -18,6 +18,7 @@ import {
   playerKeyRole,
 } from '../shared/player';
 import { claimPlayerName } from './leaderboard/player-store';
+import { validateUsername } from './leaderboard/username';
 import type { LiveMatchEntry } from './matches-list';
 import {
   generatePlayerToken,
@@ -239,6 +240,13 @@ const normalizeQuickMatchRequest = (raw: unknown): QuickMatchPayloadResult => {
         'player.username must be 2-20 characters using letters, numbers, spaces, "_" or "-".',
     };
   }
+  if (usernameRaw !== undefined && !validateUsername(username).ok) {
+    return {
+      ok: false,
+      error: 'username_not_allowed',
+      message: 'player.username is reserved or not allowed.',
+    };
+  }
 
   const requestedScenarioRaw = (raw as { scenario?: unknown }).scenario;
   if (
@@ -267,7 +275,9 @@ const normalizeQuickMatchRequest = (raw: unknown): QuickMatchPayloadResult => {
       agentSandbox:
         (raw as { agentSandbox?: unknown; unrated?: unknown }).agentSandbox ===
           true ||
-        (raw as { agentSandbox?: unknown; unrated?: unknown }).unrated === true,
+        (raw as { agentSandbox?: unknown; unrated?: unknown }).unrated ===
+          true ||
+        Boolean(rendezvousCode),
       acceptOfficialBotMatch:
         (raw as { acceptOfficialBotMatch?: unknown }).acceptOfficialBotMatch ===
         true,
@@ -452,11 +462,13 @@ export class MatchmakerDO extends DurableObject<Env> {
     if (!db) return;
 
     const defaultUsername = buildDefaultUsername(player.playerKey);
+    const normalizedCandidate = normalizeUsername(player.username);
+    const validCandidate =
+      normalizedCandidate && validateUsername(normalizedCandidate).ok
+        ? normalizedCandidate
+        : defaultUsername;
     const usernameCandidates = Array.from(
-      new Set([
-        normalizeUsername(player.username) ?? defaultUsername,
-        defaultUsername,
-      ]),
+      new Set([validCandidate, defaultUsername]),
     );
     for (const username of usernameCandidates) {
       const isAgentSeat =
@@ -671,7 +683,8 @@ export class MatchmakerDO extends DurableObject<Env> {
         matched: this.buildMatchedResponse(
           currentLeft.ticket,
           currentLeft.scenario,
-          currentLeft.agentSandbox === true,
+          currentLeft.agentSandbox === true ||
+            Boolean(currentLeft.rendezvousCode),
           room.code,
           seatZeroUsesLeft ? room.playerTokens[0] : room.playerTokens[1],
         ),
@@ -684,7 +697,7 @@ export class MatchmakerDO extends DurableObject<Env> {
         matched: this.buildMatchedResponse(
           right.ticket,
           right.scenario,
-          right.agentSandbox === true,
+          right.agentSandbox === true || Boolean(right.rendezvousCode),
           room.code,
           seatZeroUsesLeft ? room.playerTokens[1] : room.playerTokens[0],
         ),
@@ -797,6 +810,20 @@ export class MatchmakerDO extends DurableObject<Env> {
     const leaderboardAgentVerified =
       request.headers.get(QUICK_MATCH_VERIFIED_AGENT_HEADER) === '1';
 
+    if (
+      requestPayload.player.playerKey.startsWith('agent_') &&
+      !leaderboardAgentVerified
+    ) {
+      return Response.json(
+        {
+          error: 'unauthorized_agent_key',
+          message:
+            'agent_* playerKeys require a matching Bearer agentToken for quick-match.',
+        },
+        { status: 403 },
+      );
+    }
+
     const existingActiveMatch = await this.findActiveMatchForPlayer(
       requestPayload.player.playerKey,
     );
@@ -858,6 +885,7 @@ export class MatchmakerDO extends DurableObject<Env> {
         existing.status === 'queued' &&
         requestPayload.acceptOfficialBotMatch &&
         existing.agentSandbox !== true &&
+        existing.rendezvousCode === null &&
         isOfficialQuickMatchBotEnabled(this.env) &&
         now - existing.queuedAt >= OFFICIAL_QUICK_MATCH_BOT_WAIT_MS
       ) {
@@ -1095,29 +1123,41 @@ export class MatchmakerDO extends DurableObject<Env> {
     );
   }
 
+  private queueMutationChain: Promise<unknown> = Promise.resolve();
+
+  private serializeQueueMutation<T>(run: () => Promise<T>): Promise<T> {
+    const next = this.queueMutationChain.then(run, run);
+    this.queueMutationChain = next.catch(() => {});
+    return next;
+  }
+
   async fetch(request: Request): Promise<Response> {
     const url = new URL(request.url);
 
     if (url.pathname === '/enqueue' && request.method === 'POST') {
-      return this.handleEnqueue(request);
+      return this.serializeQueueMutation(() => this.handleEnqueue(request));
     }
 
     const ticketMatch = url.pathname.match(/^\/ticket\/([A-Za-z0-9]+)$/);
     if (ticketMatch && request.method === 'GET') {
-      return this.handleStatus(ticketMatch[1]);
+      return this.serializeQueueMutation(() =>
+        this.handleStatus(ticketMatch[1]),
+      );
     }
 
     if (ticketMatch && request.method === 'DELETE') {
-      const now = Date.now();
-      const entries = this.pruneQueue(await this.readQueue(), now);
-      const nextEntries = entries.filter(
-        (entry) =>
-          !(entry.ticket === ticketMatch[1] && entry.status === 'queued'),
-      );
-      if (nextEntries.length !== entries.length) {
-        await this.writeQueue(nextEntries);
-      }
-      return new Response(null, { status: 204 });
+      return this.serializeQueueMutation(async () => {
+        const now = Date.now();
+        const entries = this.pruneQueue(await this.readQueue(), now);
+        const nextEntries = entries.filter(
+          (entry) =>
+            !(entry.ticket === ticketMatch[1] && entry.status === 'queued'),
+        );
+        if (nextEntries.length !== entries.length) {
+          await this.writeQueue(nextEntries);
+        }
+        return new Response(null, { status: 204 });
+      });
     }
 
     // Live match registry (folded from former LiveRegistryDO)

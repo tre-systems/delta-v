@@ -64,6 +64,8 @@ export interface HudViewModel {
   /** Body reached by the selected ship's legal landing course. */
   selectedShipLandingBody: string | null;
   selectedShipLandingSet: boolean;
+  selectedShipOverloadEligible: boolean;
+  selectedShipOverloadSet: boolean;
   torpedoAccelSteps: 1 | 2 | null;
   allShipsAcknowledged: boolean;
   /** Orderable ships this turn (astrogation progress denominator). */

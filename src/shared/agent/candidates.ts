@@ -19,6 +19,7 @@ import {
 import { SHIP_STATS } from '../constants';
 import { getOrderableShipsForPlayer } from '../engine/util';
 import { buildSolarSystemMap } from '../map-data';
+import { detectOrbit } from '../movement';
 import type {
   AstrogationOrder,
   GameState,
@@ -163,6 +164,7 @@ const dedupeCandidates = (candidates: C2S[]): C2S[] => {
 const buildDirectionalAstrogationVariants = (
   state: GameState,
   playerId: PlayerId,
+  map?: SolarSystemMap,
 ): C2S[] => {
   if (state.phase !== 'astrogation') {
     return [];
@@ -189,6 +191,16 @@ const buildDirectionalAstrogationVariants = (
         orders: baseOrders.map((order) =>
           order.shipId === ship.id
             ? { ...order, burn: direction, overload: null }
+            : order,
+        ),
+      });
+    }
+    if (map && detectOrbit(ship, map) !== null) {
+      variants.push({
+        type: 'astrogation',
+        orders: baseOrders.map((order) =>
+          order.shipId === ship.id
+            ? { ...order, burn: null, overload: null, land: true }
             : order,
         ),
       });
@@ -339,7 +351,7 @@ export const buildCandidates = (
   // Always include a coast (all ships idle) option for astrogation so agents
   // can choose to save fuel even when every AI difficulty picks a burn.
   if (state.phase === 'astrogation') {
-    seeds.push(...buildDirectionalAstrogationVariants(state, playerId));
+    seeds.push(...buildDirectionalAstrogationVariants(state, playerId, map));
     seeds.push({
       type: 'astrogation',
       orders: buildIdleAstrogationOrders(state, playerId),

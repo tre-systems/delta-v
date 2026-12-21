@@ -261,7 +261,7 @@
   position: fixed;
   top: var(--hud-top-offset);
   right: var(--hud-edge-right);
-  bottom: var(--hud-bottom-offset);
+  bottom: max(var(--hud-bottom-offset), calc(13.25rem + var(--safe-bottom)));
   width: 230px;
   z-index: 5;
   display: flex;
