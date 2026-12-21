@@ -108,7 +108,7 @@ export const handleRematchRequest = async (
   playerId: PlayerId,
 ): Promise<void> => {
   const gameState = await deps.getCurrentGameState();
-  if (!gameState || gameState.phase !== 'gameOver') {
+  if (gameState?.phase !== 'gameOver') {
     deps.sendError?.(
       'Rematch is only available after the game ends',
       ErrorCode.NOT_ALLOWED,

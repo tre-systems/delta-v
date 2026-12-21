@@ -283,7 +283,7 @@ const getBaseEmplacementActionState = (
   selectedShip: ReturnType<typeof getSelectedShip>,
   map?: SolarSystemMap | null,
 ): OrdnanceActionState => {
-  if (!selectedShip || selectedShip.baseStatus !== 'carryingBase') {
+  if (selectedShip?.baseStatus !== 'carryingBase') {
     return {
       visible: false,
       disabled: true,

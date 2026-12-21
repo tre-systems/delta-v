@@ -23,13 +23,12 @@ describe('Sentry transaction filtering', () => {
     expect(isScannerTransaction(transaction)).toBe(true);
   });
 
-  it.each([
-    'GET /',
-    'POST /api/matches',
-    'GET /leaderboard',
-  ])('keeps product transaction %s', (transaction) => {
-    expect(isScannerTransaction(transaction)).toBe(false);
-  });
+  it.each(['GET /', 'POST /api/matches', 'GET /leaderboard'])(
+    'keeps product transaction %s',
+    (transaction) => {
+      expect(isScannerTransaction(transaction)).toBe(false);
+    },
+  );
 
   it('installs the filter in production Sentry options', () => {
     const options = sentryOptions({

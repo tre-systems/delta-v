@@ -65,15 +65,12 @@ describe('extractBearerToken', () => {
     expect(extractBearerToken(input)).toBe(expected);
   });
 
-  it.each([
-    null,
-    '',
-    'Token abc',
-    'Bearer ',
-    'NotBearer xyz',
-  ])('returns null for %j', (input) => {
-    expect(extractBearerToken(input as string | null)).toBeNull();
-  });
+  it.each([null, '', 'Token abc', 'Bearer ', 'NotBearer xyz'])(
+    'returns null for %j',
+    (input) => {
+      expect(extractBearerToken(input as string | null)).toBeNull();
+    },
+  );
 });
 
 describe('isValidAgentPlayerKey', () => {

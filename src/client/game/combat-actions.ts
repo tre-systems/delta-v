@@ -174,7 +174,7 @@ export const beginCombatPhase = (deps: CombatActionDeps) => {
   const gameState = deps.getGameState();
   const transport = deps.getTransport();
 
-  if (!gameState || gameState.phase !== 'combat' || !transport) return;
+  if (gameState?.phase !== 'combat' || !transport) return;
   transport.beginCombat();
 };
 

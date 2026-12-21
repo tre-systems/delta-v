@@ -317,7 +317,7 @@ export const renderTorpedoGuidance = ({
 
   const ship = state.ships.find((s) => s.id === selectedId);
 
-  if (!ship || ship.lifecycle !== 'active') return;
+  if (ship?.lifecycle !== 'active') return;
 
   // Halos are live whenever the selected ship *could* launch a torpedo —
   // no modal "aiming mode" toggle. Clicking a direction sets the boost
@@ -413,26 +413,29 @@ export const renderTorpedoGuidance = ({
   const isTouchLayout =
     typeof window !== 'undefined' && window.innerWidth <= 640;
   const verb = isTouchLayout ? 'Tap' : 'Click';
-  ctx.fillStyle = 'rgba(255, 120, 60, 0.9)';
+  const helperText =
+    accel !== null
+      ? `TORPEDO \u00d7${accelSteps ?? 1} \u2014 ${
+          isX2
+            ? `${verb.toLowerCase()} again to cancel`
+            : `${verb.toLowerCase()} again for \u00d72`
+        }`
+      : `${verb} direction for torpedo boost`;
   ctx.font = scaledFont('11px monospace', zoom);
   ctx.textAlign = 'center';
-
-  if (accel !== null) {
-    const hint = isX2
-      ? `${verb.toLowerCase()} again to cancel`
-      : `${verb.toLowerCase()} again for \u00d72`;
-    ctx.fillText(
-      `TORPEDO \u00d7${accelSteps ?? 1} \u2014 ${hint}`,
-      shipPos.x,
-      shipPos.y - 20 / Math.max(zoom, 0.5),
-    );
-  } else {
-    ctx.fillText(
-      `${verb} direction for torpedo boost`,
-      shipPos.x,
-      shipPos.y - 20 / Math.max(zoom, 0.5),
-    );
-  }
+  const textY = shipPos.y - 20 / Math.max(zoom, 0.5);
+  const padX = 5 / Math.max(zoom, 0.5);
+  const boxH = 14 / Math.max(zoom, 0.5);
+  const textW = ctx.measureText(helperText).width;
+  ctx.fillStyle = 'rgba(6, 12, 24, 0.88)';
+  ctx.fillRect(
+    shipPos.x - textW / 2 - padX,
+    textY - boxH * 0.78,
+    textW + padX * 2,
+    boxH,
+  );
+  ctx.fillStyle = 'rgba(255, 138, 72, 0.95)';
+  ctx.fillText(helperText, shipPos.x, textY);
 };
 
 export interface RenderCombatOverlayInput {

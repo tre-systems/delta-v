@@ -36,7 +36,7 @@
   },
   "devDependencies": {
     "@axe-core/playwright": "^4.12.1",
-    "@biomejs/biome": "2.4.15",
+    "@biomejs/biome": "^2.5.13",
     "@cloudflare/workers-types": "^4.20260702.1",
     "@playwright/test": "^1.62.1",
     "@types/node": "^25.9.1",
@@ -47,7 +47,7 @@
     "husky": "^9.1.7",
     "jsdom": "^29.1.1",
     "tsx": "^4.23.13",
-    "typescript": "^6.0.3",
+    "typescript": "^7.0.2",
     "vitest": "4.1.12",
     "wrangler": "^4.173.1",
     "ws": "^8.23.2"

@@ -138,7 +138,7 @@ export const createMainInteractionController = (
   const trackFirstTurnAction = (action: string): void => {
     const gameState = deps.ctx.gameStateSignal.peek();
 
-    if (!gameState || gameState.turnNumber !== 1) {
+    if (gameState?.turnNumber !== 1) {
       return;
     }
 

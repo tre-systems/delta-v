@@ -64,24 +64,27 @@ const request = async (args: unknown, modern: boolean) => {
 };
 
 describe.each([false, true])('hosted MCP limits (modern=%s)', (modern) => {
-  it.each([
-    'array',
-    'object',
-  ])('bounds %s input before registry dispatch', async (kind) => {
-    const { env, fetch } = fixture();
-    const values = Array.from({ length: 2000 }, (_, i) => [i.toString(36), 0]);
-    const padding: unknown =
-      kind === 'array' ? values.map(() => 0) : Object.fromEntries(values);
-    const response = await handleMcpHttpRequest(
-      await request({ padding }, modern),
-      env,
-    );
-    expect(response.status, await response.clone().text()).toBe(200);
-    const body = (await response.json()) as { result: { isError: boolean } };
-    expect(body.result.isError).toBe(true);
-    expect(JSON.stringify(body)).toContain('maximum of 2000 elements');
-    expect(fetch).not.toHaveBeenCalled();
-  });
+  it.each(['array', 'object'])(
+    'bounds %s input before registry dispatch',
+    async (kind) => {
+      const { env, fetch } = fixture();
+      const values = Array.from({ length: 2000 }, (_, i) => [
+        i.toString(36),
+        0,
+      ]);
+      const padding: unknown =
+        kind === 'array' ? values.map(() => 0) : Object.fromEntries(values);
+      const response = await handleMcpHttpRequest(
+        await request({ padding }, modern),
+        env,
+      );
+      expect(response.status, await response.clone().text()).toBe(200);
+      const body = (await response.json()) as { result: { isError: boolean } };
+      expect(body.result.isError).toBe(true);
+      expect(JSON.stringify(body)).toContain('maximum of 2000 elements');
+      expect(fetch).not.toHaveBeenCalled();
+    },
+  );
 
   it('accepts boundary and normal calls on fresh servers', async () => {
     const { env, fetch } = fixture();

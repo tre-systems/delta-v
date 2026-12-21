@@ -564,7 +564,7 @@ export const createOverlayView = (
 
   const pauseAutoDismiss = (id: number): void => {
     const entry = autoDismissByToastId.get(id);
-    if (!entry || entry.kind !== 'armed') {
+    if (entry?.kind !== 'armed') {
       return;
     }
     clearTimeout(entry.timerId);
@@ -575,7 +575,7 @@ export const createOverlayView = (
 
   const resumeAutoDismiss = (id: number): void => {
     const entry = autoDismissByToastId.get(id);
-    if (!entry || entry.kind !== 'paused') {
+    if (entry?.kind !== 'paused') {
       return;
     }
     const timerId = setTimeout(() => {

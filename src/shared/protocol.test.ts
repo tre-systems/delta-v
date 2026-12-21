@@ -89,17 +89,15 @@ describe('validateClientMessage', () => {
   });
 
   describe('simple message types', () => {
-    it.each([
-      'skipOrdnance',
-      'beginCombat',
-      'skipCombat',
-      'rematch',
-    ] as const)('accepts %s', (type) => {
-      expect(validateClientMessage({ type })).toEqual({
-        ok: true,
-        value: { type },
-      });
-    });
+    it.each(['skipOrdnance', 'beginCombat', 'skipCombat', 'rematch'] as const)(
+      'accepts %s',
+      (type) => {
+        expect(validateClientMessage({ type })).toEqual({
+          ok: true,
+          value: { type },
+        });
+      },
+    );
   });
 
   describe('ping', () => {
@@ -599,31 +597,30 @@ describe('validateClientMessage', () => {
   });
 
   describe('ordnance', () => {
-    it.each([
-      'mine',
-      'torpedo',
-      'nuke',
-    ] as const)('accepts valid %s launch', (ordnanceType) => {
-      const result = validateClientMessage({
-        type: 'ordnance',
-        launches: [{ shipId: asShipId('p0s0'), ordnanceType }],
-      });
-
-      expect(result).toEqual({
-        ok: true,
-        value: {
+    it.each(['mine', 'torpedo', 'nuke'] as const)(
+      'accepts valid %s launch',
+      (ordnanceType) => {
+        const result = validateClientMessage({
           type: 'ordnance',
-          launches: [
-            {
-              shipId: asShipId('p0s0'),
-              ordnanceType,
-              torpedoAccel: null,
-              torpedoAccelSteps: null,
-            },
-          ],
-        },
-      });
-    });
+          launches: [{ shipId: asShipId('p0s0'), ordnanceType }],
+        });
+
+        expect(result).toEqual({
+          ok: true,
+          value: {
+            type: 'ordnance',
+            launches: [
+              {
+                shipId: asShipId('p0s0'),
+                ordnanceType,
+                torpedoAccel: null,
+                torpedoAccelSteps: null,
+              },
+            ],
+          },
+        });
+      },
+    );
 
     it('accepts torpedo with acceleration and steps', () => {
       const result = validateClientMessage({

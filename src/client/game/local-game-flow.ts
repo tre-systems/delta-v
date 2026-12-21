@@ -55,7 +55,7 @@ export const isGameOver = (deps: LocalGameFlowDeps): boolean =>
 export const localCheckGameEnd = (deps: LocalGameFlowDeps): void => {
   const gameState = deps.getGameState();
 
-  if (!gameState || gameState.phase !== 'gameOver') return;
+  if (gameState?.phase !== 'gameOver') return;
   deps.showGameOverOutcome(
     gameState.outcome?.winner === deps.getPlayerId(),
     gameState.outcome?.reason ?? '',

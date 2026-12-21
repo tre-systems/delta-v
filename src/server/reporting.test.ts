@@ -66,17 +66,17 @@ describe('resolveReportingAllowedOrigin', () => {
     );
   });
 
-  it.each([
-    'http://localhost.evil.example',
-    'http://127.0.0.1.evil.example',
-  ])('rejects loopback-lookalike origin %s', (origin) => {
-    const req = new Request('https://delta-v.tre.systems/telemetry', {
-      headers: { Origin: origin },
-    });
-    expect(resolveReportingAllowedOrigin(req)).toBe(
-      'https://delta-v.tre.systems',
-    );
-  });
+  it.each(['http://localhost.evil.example', 'http://127.0.0.1.evil.example'])(
+    'rejects loopback-lookalike origin %s',
+    (origin) => {
+      const req = new Request('https://delta-v.tre.systems/telemetry', {
+        headers: { Origin: origin },
+      });
+      expect(resolveReportingAllowedOrigin(req)).toBe(
+        'https://delta-v.tre.systems',
+      );
+    },
+  );
 
   it('rejects the insecure canonical origin away from loopback', () => {
     const req = new Request('https://delta-v.tre.systems/telemetry', {

@@ -753,8 +753,7 @@ export class MatchmakerDO extends DurableObject<Env> {
     const human = entries[humanIndex];
 
     if (
-      !human ||
-      human.status !== 'queued' ||
+      human?.status !== 'queued' ||
       entries.length >= MAX_ACTIVE_QUEUE_ENTRIES
     ) {
       return { ok: false };

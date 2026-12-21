@@ -120,8 +120,7 @@ const hasReturnedCapturedFugitivesToBase = (
   const fugitive = getFugitiveShip(state);
 
   if (
-    !fugitive ||
-    fugitive.lifecycle !== 'landed' ||
+    fugitive?.lifecycle !== 'landed' ||
     fugitive.owner === fugitive.originalOwner
   ) {
     return false;

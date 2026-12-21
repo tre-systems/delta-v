@@ -1629,7 +1629,7 @@ describe('base defense fire', () => {
       r: number;
     } | null = null;
     for (const [key, hex] of map.hexes) {
-      if (!hex.gravity || hex.gravity.bodyName !== 'Mercury') continue;
+      if (hex.gravity?.bodyName !== 'Mercury') continue;
       const [gq, gr] = key.split(',').map(Number);
       if (hexDistance({ q: gq, r: gr }, mercuryBase) === 1) {
         gravHex = { q: gq, r: gr };
@@ -1905,7 +1905,7 @@ describe('nuke ordnance', () => {
       r: number;
     } | null = null;
     for (const [key, hex] of map.hexes) {
-      if (!hex.gravity || hex.gravity.bodyName !== 'Mars') continue;
+      if (hex.gravity?.bodyName !== 'Mars') continue;
       const [gq, gr] = key.split(',').map(Number);
       if (hexDistance({ q: gq, r: gr }, destroyedMarsBase) === 1) {
         gravHex = { q: gq, r: gr };

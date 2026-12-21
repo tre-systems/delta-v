@@ -211,7 +211,7 @@ const astrogationHandlers = {
     const shipId = deps.ctx.planningState.selectedShipId;
     if (!gameState || !shipId) return;
     const ship = gameState.ships.find((s) => s.id === shipId);
-    if (!ship || ship.lifecycle !== 'active' || ship.damage.disabledTurns > 0) {
+    if (ship?.lifecycle !== 'active' || ship.damage.disabledTurns > 0) {
       return;
     }
     const stats = SHIP_STATS[ship.type];
