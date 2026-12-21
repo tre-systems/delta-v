@@ -2,6 +2,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { LOBBY_SCENARIO_DISPLAY_ORDER, SCENARIOS } from '../../shared/map-data';
+import {
+  COMPLETED_MATCHES_STORAGE_KEY,
+  LOCAL_GAME_SESSION_STORAGE_KEY,
+} from '../game/local-session-store';
 import { TOAST, toastJoinInvalidCode } from '../messages';
 import { signal } from '../reactive';
 import { createLobbyView } from './lobby-view';
@@ -1161,5 +1165,105 @@ describe('LobbyView', () => {
     );
     expect(revokeRecoveryCode).not.toHaveBeenCalled();
     expect(resetPlayerIdentity).not.toHaveBeenCalled();
+  });
+
+  it('shows the explicit Resume Match banner and first-time Training Flight CTA on the menu', () => {
+    document.body.innerHTML += `
+      <div id="resumeMatchBanner" hidden>
+        <div id="resumeMatchMeta"></div>
+        <button id="resumeMatchBtn" type="button">Resume Match</button>
+        <button id="dismissResumeBtn" type="button">Discard</button>
+      </div>
+      <div id="trainingHighlight" hidden>
+        <button id="trainingFlightMenuBtn" type="button">Start Training Flight</button>
+      </div>
+      <div id="scenarioAiControls" hidden>
+        <div id="scenarioDifficultySelect" role="radiogroup">
+          <button class="btn-difficulty" data-difficulty="easy">Easy</button>
+          <button class="btn-difficulty active" data-difficulty="normal">Normal</button>
+          <button class="btn-difficulty" data-difficulty="hard">Hard</button>
+        </div>
+      </div>
+    `;
+    window.localStorage.setItem(
+      LOCAL_GAME_SESSION_STORAGE_KEY,
+      JSON.stringify({
+        version: 1,
+        scenario: 'duel',
+        aiDifficulty: 'hard',
+        playerId: 0,
+        gameState: { scenario: 'duel', phase: 'astrogation', turnNumber: 4 },
+        updatedAt: Date.now(),
+      }),
+    );
+
+    const emit = vi.fn();
+    const view = createLobbyView({
+      emit,
+      showMenu: vi.fn(),
+      showScenarioSelect: vi.fn(),
+      showToast: vi.fn(),
+      toggleHelpOverlay: vi.fn(),
+      getPlayerName: () => 'Pilot 1',
+      setPlayerName: (name) => name,
+      getPlayerKey: () => 'humankey12345678',
+      resetPlayerIdentity: () => ({ username: 'Pilot ABC' }),
+      postClaimName: async () => ({ ok: false as const, error: 'network' }),
+    });
+
+    const resumeBanner = document.getElementById(
+      'resumeMatchBanner',
+    ) as HTMLElement;
+    const trainingHighlight = document.getElementById(
+      'trainingHighlight',
+    ) as HTMLElement;
+    expect(resumeBanner.hasAttribute('hidden')).toBe(false);
+    expect(document.getElementById('resumeMatchMeta')?.textContent).toContain(
+      'Duel · Hard AI · Turn 4',
+    );
+    expect(trainingHighlight.hasAttribute('hidden')).toBe(false);
+
+    document.getElementById('resumeMatchBtn')?.click();
+    document.getElementById('dismissResumeBtn')?.click();
+    document.getElementById('trainingFlightMenuBtn')?.click();
+    expect(emit).toHaveBeenCalledWith({ type: 'resumeLocalGame' });
+    expect(emit).toHaveBeenCalledWith({ type: 'discardLocalGame' });
+    expect(emit).toHaveBeenCalledWith({
+      type: 'startSinglePlayer',
+      scenario: 'biplanetary',
+      difficulty: 'easy',
+      training: true,
+    });
+
+    // Syncing difficulty & choosing a side on the Scenario Picker
+    document.getElementById('singlePlayerBtn')?.click();
+    const scenarioHardBtn = document.querySelector(
+      '#scenarioDifficultySelect [data-difficulty="hard"]',
+    ) as HTMLButtonElement;
+    scenarioHardBtn.click();
+    expect(view.getAIDifficulty()).toBe('hard');
+
+    const corvetteSideBtn = document.querySelector(
+      '.scenario-side-picker[data-side-scenario="blockade"] [data-side="1"]',
+    ) as HTMLButtonElement;
+    corvetteSideBtn.click();
+    const blockadeBtn = document.querySelector(
+      '.btn-scenario[data-scenario="blockade"]',
+    ) as HTMLButtonElement;
+    blockadeBtn.click();
+
+    expect(emit).toHaveBeenCalledWith({
+      type: 'startSinglePlayer',
+      scenario: 'blockade',
+      difficulty: 'hard',
+      playerSide: 1,
+    });
+
+    // Completed match hides the first-time Training Flight CTA
+    window.localStorage.setItem(COMPLETED_MATCHES_STORAGE_KEY, '1');
+    view.refreshMenuState();
+    expect(trainingHighlight.hasAttribute('hidden')).toBe(true);
+
+    view.dispose();
   });
 });

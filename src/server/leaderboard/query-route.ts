@@ -14,7 +14,12 @@
 // change on the minute, not the second.
 
 import { OFFICIAL_QUICK_MATCH_BOT_USERNAME } from '../../shared/player';
-import { isProvisional } from '../../shared/rating/provisional';
+import {
+  isProvisional,
+  MAX_RD_FOR_RANKED,
+  MIN_DISTINCT_OPPONENTS,
+  MIN_GAMES_PLAYED,
+} from '../../shared/rating/provisional';
 import type { Env } from '../env';
 import { type JsonErrorBody, jsonError, jsonErrorBody } from '../json-errors';
 import { isReservedTestUsername } from './username';
@@ -120,24 +125,31 @@ const buildLeaderboardResponse = async (
     );
   }
 
-  // Fetch up to limit + a margin so we can filter out provisional rows
-  // in-app when the caller wants ranked-only. A 3x margin is usually
-  // enough for early-beta; if it proves insufficient the query can be
-  // split into two passes (ranked-only + optional provisional).
-  const fetchSize = includeProvisional ? limit : Math.min(limit * 3, 600);
-  const { results } = await env.DB.prepare(
-    'SELECT username, is_agent, rating, rd, games_played, ' +
+  // Filter games_played > 0 and ranked provisional thresholds in SQL so
+  // 0-game callsigns or provisional accounts never truncate established
+  // players below 1500 rating.
+  const fetchSize = Math.min(limit * 2, 600);
+  const query = includeProvisional
+    ? 'SELECT username, is_agent, rating, rd, games_played, ' +
       'distinct_opponents, last_match_at ' +
-      'FROM player ORDER BY rating DESC LIMIT ?',
-  )
-    .bind(fetchSize)
-    .all<PlayerRow>();
+      'FROM player WHERE games_played > 0 ORDER BY rating DESC LIMIT ?'
+    : 'SELECT username, is_agent, rating, rd, games_played, ' +
+      'distinct_opponents, last_match_at ' +
+      'FROM player WHERE games_played >= ? AND distinct_opponents >= ? ' +
+      'AND rd <= ? ORDER BY rating DESC LIMIT ?';
+  const stmt = env.DB.prepare(query);
+  const { results } = await (includeProvisional
+    ? stmt.bind(fetchSize)
+    : stmt.bind(
+        MIN_GAMES_PLAYED,
+        MIN_DISTINCT_OPPONENTS,
+        MAX_RD_FOR_RANKED,
+        fetchSize,
+      )
+  ).all<PlayerRow>();
 
   const rows = (results ?? [])
     .filter((row) => !isReservedTestUsername(row.username))
-    // A claimed callsign with zero completed games isn't useful on the
-    // ladder (rating is the default 1500 ±350). Suppress them so the
-    // provisional list only shows players who have actually played.
     .filter((row) => row.games_played > 0)
     .map(toEntry);
   const filtered = includeProvisional

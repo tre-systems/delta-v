@@ -175,11 +175,23 @@ describe('ui formatters', () => {
 
     expect(formatCombatResultEntries(result, ships, 0)).toEqual([
       {
-        text: 'Corsair & Corvette fired on Frigate [Odds: 1:1 (Range 1 (-1))] -> Roll: 4 -> DISABLED (2T)',
+        text: 'Your Corsair & Your Corvette fired on Enemy Frigate [Odds: 1:1 (Range 1 (-1))] -> Roll: 4 -> DISABLED (2T)',
         className: 'log-damage',
       },
       {
-        text: '  Target returned fire on Corsair: Miss',
+        text: '  Target returned fire on Your Corsair: Miss',
+        className: '',
+      },
+    ]);
+
+    // Spectator view labels fleets as P1/P2 instead of Your/Enemy
+    expect(formatCombatResultEntries(result, ships, -1)).toEqual([
+      {
+        text: 'P1 Corsair & P1 Corvette fired on P2 Frigate [Odds: 1:1 (Range 1 (-1))] -> Roll: 4 -> DISABLED (2T)',
+        className: 'log-damage',
+      },
+      {
+        text: '  Target returned fire on P1 Corsair: Miss',
         className: '',
       },
     ]);
@@ -207,7 +219,7 @@ describe('ui formatters', () => {
 
     expect(formatCombatResultEntries(result, ships, 0)).toEqual([
       {
-        text: 'Packet struck an asteroid: DISABLED (1T) [Roll: 6]',
+        text: 'Enemy Packet struck an asteroid: DISABLED (1T) [Roll: 6]',
         className: 'log-damage',
       },
     ]);

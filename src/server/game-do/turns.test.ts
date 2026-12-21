@@ -343,7 +343,25 @@ describe('game-do-turns', () => {
     expect(outcome?.events.length).toBeGreaterThan(0);
   });
 
-  it('ignores captured ships when auto-submitting timeout astrogation orders', () => {
+  it('ignores surrendered ships when auto-submitting timeout astrogation orders', () => {
+    const state = createEscapeState();
+    state.ships[0].control = 'surrendered';
+
+    const outcome = resolveTurnTimeoutOutcome(
+      state,
+      buildSolarSystemMap(),
+      () => 0.5,
+    );
+
+    expect(outcome).not.toBeNull();
+    expect(outcome?.events.length).toBeGreaterThan(0);
+    const queuedIds =
+      outcome?.state.pendingAstrogationOrders?.map((order) => order.shipId) ??
+      [];
+    expect(queuedIds).not.toContain(state.ships[0].id);
+  });
+
+  it('orders repaired captured ships on timeout so capturers can fly them to base', () => {
     const state = createEscapeState();
     state.ships[0].control = 'captured';
 
@@ -354,7 +372,11 @@ describe('game-do-turns', () => {
     );
 
     expect(outcome).not.toBeNull();
-    expect(outcome?.state.activePlayer).toBe(1);
+    expect(outcome?.events.length).toBeGreaterThan(0);
+    const queuedIds =
+      outcome?.state.pendingAstrogationOrders?.map((order) => order.shipId) ??
+      [];
+    expect(queuedIds).toContain(state.ships[0].id);
   });
 
   it('ignores emplaced bases when auto-submitting timeout astrogation orders', () => {
@@ -368,13 +390,17 @@ describe('game-do-turns', () => {
     );
 
     expect(outcome).not.toBeNull();
-    expect(outcome?.state.activePlayer).toBe(1);
+    expect(outcome?.events.length).toBeGreaterThan(0);
+    const queuedIds =
+      outcome?.state.pendingAstrogationOrders?.map((order) => order.shipId) ??
+      [];
+    expect(queuedIds).not.toContain(state.ships[0].id);
   });
 
   it('keeps recoverable mixed fleets advancing on timeout', () => {
     const state = createEscapeState();
     state.ships[0].lifecycle = 'destroyed';
-    state.ships[1].control = 'captured';
+    state.ships[1].control = 'surrendered';
     state.ships[2].baseStatus = 'emplaced';
     state.ships.push(
       createShip({ id: asShipId('survivor'), position: { q: 1, r: 0 } }),

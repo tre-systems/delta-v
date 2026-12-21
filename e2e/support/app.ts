@@ -92,6 +92,10 @@ export const launchSinglePlayerScenario = async (
   await page.click(`[data-scenario="${scenario}"]`);
   await waitForDisplay(page, '[data-testid="hud"]', 'block', timeout);
   await dismissScenarioBriefingIfPresent(page);
+  await expect(page.locator('[data-testid="phaseInfo"]')).toContainText(
+    'ASTROGATION',
+    { timeout: timeout ?? 15_000 },
+  );
 
   if (skipTutorial) {
     await skipTutorialIfPresent(page);

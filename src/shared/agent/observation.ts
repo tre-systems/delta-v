@@ -180,6 +180,8 @@ export const withCompactObservationState = (
       phase: s.phase,
       turnNumber: s.turnNumber,
       activePlayer: s.activePlayer,
+      players: s.players,
+      outcome: s.outcome,
     } as GameState,
   };
 };

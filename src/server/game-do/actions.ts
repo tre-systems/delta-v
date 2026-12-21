@@ -379,6 +379,7 @@ export const createGameStateActionHandlers = (deps: ActionDeps) => {
 // returns them in the JSON response. Decoupling the runner from WebSocket
 // transport is what lets `dispatchGameStateAction` serve both surfaces.
 export interface RunActionDeps {
+  playerId?: PlayerId;
   getCurrentGameState: () => Promise<GameState | null>;
   getGameCode: () => Promise<string>;
   reportEngineError: (
@@ -504,6 +505,7 @@ export const runGameStateAction = async <
           },
           gameState,
           undefined,
+          deps.playerId,
         ),
       );
       return;
@@ -629,6 +631,7 @@ export const dispatchGameStateActionForHttp = async (
   };
 
   const runDeps: RunActionDeps = {
+    playerId,
     getCurrentGameState: deps.getCurrentGameState,
     getGameCode: deps.getGameCode,
     reportEngineError: deps.reportEngineError,

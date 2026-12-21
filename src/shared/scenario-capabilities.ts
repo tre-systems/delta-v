@@ -25,6 +25,7 @@ export interface ScenarioCapabilities {
   availableFleetPurchases: readonly FleetPurchaseOption[] | null;
   reinforcements: readonly Reinforcement[] | null;
   fleetConversion: FleetConversion | null;
+  maxTurns: number | null;
 }
 
 const ALL_ORDNANCE: ReadonlySet<OrdnanceType> = new Set([
@@ -53,5 +54,6 @@ export const deriveCapabilities = (
     availableFleetPurchases: rules.availableFleetPurchases ?? null,
     reinforcements: rules.reinforcements ?? null,
     fleetConversion: rules.fleetConversion ?? null,
+    maxTurns: rules.maxTurns ?? null,
   };
 };

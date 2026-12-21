@@ -280,17 +280,17 @@ describe('game client helpers', () => {
       launchMineState: {
         visible: true,
         disabled: false,
-        title: '',
+        title: expect.stringContaining('10 cargo'),
       },
       launchTorpedoState: {
         visible: true,
         disabled: false,
-        title: '',
+        title: expect.stringContaining('20 cargo'),
       },
       launchNukeState: {
         visible: true,
         disabled: false,
-        title: '',
+        title: expect.stringContaining('20 cargo'),
       },
     });
   });

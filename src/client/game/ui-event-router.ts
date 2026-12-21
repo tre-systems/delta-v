@@ -1,4 +1,5 @@
 import type { AIDifficulty } from '../../shared/ai';
+import type { PlayerId } from '../../shared/types/domain';
 import type { UIEvent } from '../ui/events';
 import type { GameCommand } from './commands';
 
@@ -12,11 +13,15 @@ export type UIEventPlan =
       scenario: string;
       difficulty: AIDifficulty;
       training?: true;
+      playerSide?: PlayerId | null;
     }
+  | { kind: 'resumeLocalGame' }
+  | { kind: 'discardLocalGame' }
   | { kind: 'joinGame'; code: string; playerToken: string | null }
   | { kind: 'command'; command: GameCommand }
   | { kind: 'selectReplayMatch'; direction: 'prev' | 'next' }
   | { kind: 'toggleReplay' }
+  | { kind: 'returnReplayToSummary' }
   | { kind: 'exitReplay' }
   | { kind: 'replayPlayPause' }
   | { kind: 'replayNav'; direction: 'start' | 'prev' | 'next' | 'end' }
@@ -42,7 +47,14 @@ export const resolveUIEventPlan = (event: UIEvent): UIEventPlan => {
         scenario: event.scenario,
         difficulty: event.difficulty,
         ...(event.training ? { training: true as const } : {}),
+        ...(event.playerSide !== undefined
+          ? { playerSide: event.playerSide }
+          : {}),
       };
+    case 'resumeLocalGame':
+      return { kind: 'resumeLocalGame' };
+    case 'discardLocalGame':
+      return { kind: 'discardLocalGame' };
     case 'join':
       return {
         kind: 'joinGame',
@@ -97,6 +109,8 @@ export const resolveUIEventPlan = (event: UIEvent): UIEventPlan => {
       return { kind: 'selectReplayMatch', direction: 'next' };
     case 'toggleReplay':
       return { kind: 'toggleReplay' };
+    case 'returnReplayToSummary':
+      return { kind: 'returnReplayToSummary' };
     case 'exitReplay':
       return { kind: 'exitReplay' };
     case 'replayPlayPause':

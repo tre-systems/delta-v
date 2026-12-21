@@ -15,25 +15,18 @@ const SCENARIOS_INTERNAL = {
       complexity: 'low',
       mechanics: ['1v1', 'Corvette start'],
     },
+    rules: {
+      randomizeStartingPlayer: true,
+    },
     players: [
       {
         ships: [
           {
-            // P0 starts on Mars's NW base — the "behind Mars" side
-            // relative to Venus. Mars's NE base (-8, -6) is the
-            // closest-to-Venus base hex (14 hexes); the NW base
-            // (-9, -6) is the farthest (15 hexes), matching the
-            // 15-hex distance P1 already has from Mars on Venus's E
-            // base (-6, 7). Without this offset the Mars ship was
-            // effectively pre-positioned on the Venus-facing side of
-            // Mars and could intercept incoming attackers without the
-            // extra turn of flight the Venus player needs to circle
-            // around. (Bases default selection is the first entry in
-            // `bases:`; setting `position` to a specific base hex
-            // overrides that pick — see placePlayerShip in
-            // game-creation.ts.)
+            // P0 starts on Mars's NE base (-8, -6) and P1 starts on Venus's
+            // E base (-5, 7). With randomized starting player this gives a
+            // matched ~50/50 orbital race across both seats.
             type: 'corvette',
-            position: getBodyOffset('Mars', 0, -1),
+            position: getBodyOffset('Mars', 1, -1),
             velocity: { dq: 0, dr: 0 },
           },
         ],
@@ -82,16 +75,19 @@ const SCENARIOS_INTERNAL = {
             type: 'transport',
             position: getBodyOffset('Terra', -2, 1),
             velocity: { dq: -2, dr: 1 },
+            startLanded: false,
           },
           {
             type: 'transport',
             position: getBodyOffset('Terra', -2, 1),
             velocity: { dq: -2, dr: 1 },
+            startLanded: false,
           },
           {
             type: 'transport',
             position: getBodyOffset('Terra', -2, 1),
             velocity: { dq: -2, dr: 1 },
+            startLanded: false,
           },
         ],
         targetBody: '',
@@ -127,13 +123,13 @@ const SCENARIOS_INTERNAL = {
   },
 
   evacuation: {
-    name: 'Lunar Evacuation',
+    name: 'Belt Evacuation',
     tags: ['Escort'],
     description:
-      'A crowded transport flees Luna for Terra with corvette and frigate escorts ' +
+      'A crowded transport flees Ceres for Terra with corvette and frigate escorts ' +
       '— win only by landing survivors; a corsair tries to cut you off',
     lobbyMeta: {
-      hook: 'Get survivors from Luna to Terra.',
+      hook: 'Escort survivors from Ceres to Terra.',
       length: 'medium',
       complexity: 'high',
       mechanics: ['Escort', 'Passengers', 'Asymmetric'],
@@ -148,33 +144,33 @@ const SCENARIOS_INTERNAL = {
         ships: [
           {
             type: 'transport',
-            position: getBodyOffset('Luna', 0, -1),
-            velocity: { dq: -2, dr: 1 },
+            position: getBodyOffset('Ceres', 0, 1),
+            velocity: { dq: 1, dr: 0 },
             startLanded: false,
             initialPassengers: 40,
           },
           {
             type: 'corvette',
-            position: getBodyOffset('Luna', 0, -1),
-            velocity: { dq: -2, dr: 1 },
+            position: getBodyOffset('Ceres', 0, 1),
+            velocity: { dq: 1, dr: 0 },
             startLanded: false,
           },
           {
             type: 'frigate',
-            position: getBodyOffset('Luna', 1, -3),
-            velocity: { dq: -1, dr: 1 },
+            position: getBodyOffset('Ceres', 1, 1),
+            velocity: { dq: 1, dr: 0 },
             startLanded: false,
           },
         ],
         targetBody: 'Terra',
-        homeBody: 'Luna',
+        homeBody: 'Ceres',
         escapeWins: false,
       },
       {
         ships: [
           {
             type: 'corsair',
-            position: getBodyOffset('Terra', -2, -2),
+            position: { q: 0, r: -8 },
             velocity: { dq: 0, dr: 0 },
             startLanded: false,
           },
@@ -369,7 +365,7 @@ const SCENARIOS_INTERNAL = {
     },
     rules: { logisticsEnabled: true },
     startingPlayer: 1,
-    startingCredits: 850,
+    startingCredits: 1200,
     availableFleetPurchases: [
       'transport',
       'packet',
@@ -415,7 +411,7 @@ const SCENARIOS_INTERNAL = {
       },
     },
     startingPlayer: 1,
-    startingCredits: [600, 400],
+    startingCredits: [520, 480],
     availableFleetPurchases: [
       'corvette',
       'corsair',
@@ -443,26 +439,16 @@ const SCENARIOS_INTERNAL = {
     name: 'Grand Tour',
     tags: ['Race'],
     description:
-      'Race past every major body in the solar ' + 'system and return home',
+      'Race past every inner solar-system world and Sol, then return home',
     lobbyMeta: {
-      hook: 'Race every planet, then get home.',
+      hook: 'Race the inner planets and Sol, then get home.',
       length: 'medium',
       complexity: 'medium',
       mechanics: ['No combat', 'Navigation race', 'Shared bases'],
     },
     rules: {
       combatDisabled: true,
-      checkpointBodies: [
-        'Sol',
-        'Mercury',
-        'Venus',
-        'Terra',
-        'Luna',
-        'Mars',
-        'Jupiter',
-        'Io',
-        'Callisto',
-      ],
+      checkpointBodies: ['Sol', 'Mercury', 'Venus', 'Terra', 'Mars'],
       randomizeStartingPlayer: true,
       sharedBases: ['Terra', 'Venus', 'Mars', 'Callisto'],
     },
@@ -471,12 +457,12 @@ const SCENARIOS_INTERNAL = {
         ships: [
           {
             type: 'corvette',
-            position: getBodyOffset('Luna', 0, 0),
+            position: getBodyOffset('Terra', 2, 0),
             velocity: { dq: 0, dr: 0 },
           },
         ],
         targetBody: '',
-        homeBody: 'Luna',
+        homeBody: 'Terra',
         escapeWins: false,
       },
       {

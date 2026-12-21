@@ -491,8 +491,8 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  width: 36px;
-  height: 36px;
+  width: 44px;
+  height: 44px;
   border-radius: var(--radius-pill);
   border: 1px solid var(--border);
   background: var(--panel);
@@ -505,12 +505,12 @@
 
 .help-btn {
   bottom: calc(0.5rem + var(--safe-bottom));
-  font-size: 0.82rem;
+  font-size: 0.9rem;
   font-weight: 600;
 }
 
 .sound-btn {
-  bottom: calc(0.5rem + 2.4rem + var(--safe-bottom));
+  bottom: calc(0.5rem + 3.15rem + var(--safe-bottom));
   padding: 0;
   font-size: 1rem;
   letter-spacing: 0;
@@ -518,12 +518,47 @@
   line-height: 1;
 }
 
+.hud-zoom-controls {
+  position: fixed;
+  right: var(--hud-edge-right);
+  bottom: calc(0.5rem + 6.4rem + var(--safe-bottom));
+  z-index: 5;
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+}
+
+.hud-zoom-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--border);
+  background: var(--panel);
+  color: var(--text);
+  font-family: var(--font-mono);
+  font-size: 1.15rem;
+  font-weight: 600;
+  line-height: 1;
+  cursor: pointer;
+  backdrop-filter: blur(14px);
+  transition: color 0.15s, border-color 0.15s, background 0.15s;
+}
+
+.hud-zoom-btn:hover {
+  color: var(--accent);
+  border-color: var(--border-strong);
+  background: var(--panel-hover);
+}
+
 .hud-exit-btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 1.75rem;
-  height: 1.75rem;
+  min-width: 2.75rem;
+  min-height: 2.75rem;
   margin-right: 0.5rem;
   padding: 0;
   border-radius: var(--radius-pill);
@@ -531,7 +566,7 @@
   background: transparent;
   color: var(--muted);
   font-family: var(--font-mono);
-  font-size: 1rem;
+  font-size: 1.1rem;
   line-height: 1;
   cursor: pointer;
   transition: color 0.15s, border-color 0.15s, background 0.15s;
@@ -539,20 +574,19 @@
 
 @media (max-width: 560px) {
   body.replay-bar-active .help-btn {
-    bottom: calc(4.55rem + var(--safe-bottom));
+    bottom: calc(4.75rem + var(--safe-bottom));
   }
 
   body.replay-bar-active .sound-btn {
-    bottom: calc(6.95rem + var(--safe-bottom));
+    bottom: calc(7.85rem + var(--safe-bottom));
+  }
+
+  body.replay-bar-active .hud-zoom-controls {
+    bottom: calc(11rem + var(--safe-bottom));
   }
 }
 
 body.game-over-shell-active .hud-exit-btn {
-  display: none !important;
-  pointer-events: none;
-}
-
-body.game-log-chat-active .hud-exit-btn {
   display: none !important;
   pointer-events: none;
 }
@@ -1158,8 +1192,8 @@ h2.game-over-neutral {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 2rem;
-  height: 2rem;
+  min-width: 2.75rem;
+  min-height: 2.75rem;
   padding: 0;
   border: 1px solid rgba(255, 255, 255, 0.08);
   border-radius: 50%;
@@ -1217,6 +1251,30 @@ h2.game-over-neutral {
   color: rgba(122, 215, 255, 0.9);
 }
 
+.replay-btn-summary {
+  width: auto;
+  height: auto;
+  min-height: 2rem;
+  padding: 0.35rem 0.75rem;
+  border-radius: var(--radius-pill);
+  border-color: rgba(122, 215, 255, 0.32);
+  background: rgba(122, 215, 255, 0.12);
+  color: #dff4ff;
+  font-family: var(--font-mono);
+  font-size: 0.68rem;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.replay-btn-summary:hover:not(:disabled) {
+  background: rgba(122, 215, 255, 0.22);
+  border-color: rgba(122, 215, 255, 0.55);
+  color: #ffffff;
+}
+
 .replay-bar-progress-wrap {
   flex: 1;
   min-width: 0;
@@ -1257,7 +1315,7 @@ h2.game-over-neutral {
 .reconnect-overlay {
   position: fixed;
   inset: 0;
-  z-index: 15;
+  z-index: 32;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -1452,29 +1510,36 @@ h2.game-over-neutral {
 
 .tutorial-tip {
   position: fixed;
-  left: 50%;
-  bottom: calc(var(--hud-bottom-offset) + 0.6rem);
+  top: calc(var(--hud-top-offset) + 0.65rem);
+  right: var(--hud-edge-right);
+  left: auto;
+  bottom: auto;
   z-index: 20;
-  width: min(420px, calc(100vw - 2rem));
-  padding: 1.05rem 1.15rem;
-  border-radius: 20px;
-  border: 1px solid rgba(122, 215, 255, 0.28);
-  background: rgba(7, 14, 28, 0.92);
-  backdrop-filter: blur(18px);
-  box-shadow: var(--shadow);
-  transform: translateX(-50%);
-  animation: tipFadeIn 0.32s ease-out;
+  width: min(340px, calc(100vw - 2rem));
+  padding: 0.95rem 1.05rem;
+  border-radius: 16px;
+  border: 1px solid rgba(122, 215, 255, 0.52);
+  background: #091326;
+  box-shadow:
+    0 14px 36px rgba(0, 0, 0, 0.65),
+    0 0 0 1px rgba(122, 215, 255, 0.14);
+  transform: none;
+  animation: tipFadeIn 0.25s ease-out;
+}
+
+body.game-log-expanded .tutorial-tip {
+  right: calc(var(--hud-edge-right) + 242px);
 }
 
 @keyframes tipFadeIn {
   from {
     opacity: 0;
-    transform: translateX(-50%) translateY(10px);
+    transform: translateY(-6px);
   }
 
   to {
     opacity: 1;
-    transform: translateX(-50%) translateY(0);
+    transform: translateY(0);
   }
 }
 

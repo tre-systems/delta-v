@@ -24,6 +24,10 @@ const applyFriendlyBaseResupply = (
   state: GameState,
   ship: GameState['ships'][number],
 ): void => {
+  if (ship.control === 'surrendered') {
+    return;
+  }
+
   const baseKey = hexKey(ship.position);
 
   if (state.destroyedBases.includes(baseKey)) {
@@ -331,8 +335,8 @@ export const projectShipEvent = (
         source.value.fuel -= event.amount;
         target.value.fuel += event.amount;
       } else if (event.type === 'cargoTransferred') {
-        source.value.cargoUsed -= event.amount;
-        target.value.cargoUsed += event.amount;
+        source.value.cargoUsed += event.amount;
+        target.value.cargoUsed -= event.amount;
       } else {
         const fromPassengers = source.value.passengersAboard ?? 0;
         const nextFrom = fromPassengers - event.amount;

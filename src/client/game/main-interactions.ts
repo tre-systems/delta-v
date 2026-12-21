@@ -68,6 +68,7 @@ type MainInteractionReplay = Pick<
   | 'controlsSignal'
   | 'selectMatch'
   | 'toggleReplay'
+  | 'returnToSummary'
   | 'exitReplay'
   | 'togglePlay'
   | 'stepReplay'
@@ -99,6 +100,8 @@ type MainInteractionDeps = {
   setAIDifficulty: (difficulty: AIDifficulty) => void;
   resetTutorial: () => void;
   onTutorialGameplayAction: (action: string) => void;
+  resumeLocalGame?: () => boolean;
+  discardLocalGame?: () => void;
   exitToMenu: () => void;
   trackEvent: (event: string, props?: Record<string, unknown>) => void;
 };
@@ -156,7 +159,6 @@ export const createMainInteractionController = (
       mode: deps.ctx.isLocalGame ? 'local' : 'multiplayer',
       ...(deps.ctx.onboardingEntry ? { entry: deps.ctx.onboardingEntry } : {}),
     });
-    deps.onTutorialGameplayAction(action);
   };
 
   const sendFleetReady = (purchases: FleetPurchase[]) => {
@@ -245,13 +247,13 @@ export const createMainInteractionController = (
       ? deps.ctx.planningState.burns.get(burnShipId)
       : undefined;
 
+    const landingBefore = selectedShipBefore
+      ? Boolean(deps.ctx.planningState.landingShips?.has(selectedShipBefore))
+      : false;
+
     dispatchGameCommand(commandRouterDeps, cmd);
 
-    if (
-      !gameStateBefore ||
-      gameStateBefore.turnNumber !== 1 ||
-      !clientStateBefore.startsWith('playing_')
-    ) {
+    if (!gameStateBefore || !clientStateBefore.startsWith('playing_')) {
       return;
     }
 
@@ -265,6 +267,7 @@ export const createMainInteractionController = (
           deps.ctx.planningState.selectedShipId === cmd.shipId
         ) {
           trackFirstTurnAction('ship_selected');
+          deps.onTutorialGameplayAction('ship_selected');
         }
         return;
       }
@@ -275,7 +278,20 @@ export const createMainInteractionController = (
           deps.ctx.planningState.burns.get(burnShipId) !== burnBefore
         ) {
           trackFirstTurnAction('burn_planned');
+          deps.onTutorialGameplayAction('burn_planned');
         }
+        return;
+      case 'landFromOrbit':
+        if (
+          selectedShipBefore &&
+          !landingBefore &&
+          deps.ctx.planningState.landingShips?.has(selectedShipBefore)
+        ) {
+          deps.onTutorialGameplayAction('landing_planned');
+        }
+        return;
+      case 'setWeakGravityChoices':
+        deps.onTutorialGameplayAction('weak_gravity_toggled');
         return;
       case 'undoBurn':
         if (
@@ -292,6 +308,21 @@ export const createMainInteractionController = (
       case 'confirmOrders':
         if (clientStateBefore === 'playing_astrogation' && deps.ctx.transport) {
           trackFirstTurnAction('orders_confirmed');
+          deps.onTutorialGameplayAction('orders_confirmed');
+        }
+        return;
+      case 'launchOrdnance':
+      case 'confirmOrdnance':
+      case 'skipOrdnance':
+        if (clientStateBefore === 'playing_ordnance') {
+          deps.onTutorialGameplayAction('ordnance_acted');
+        }
+        return;
+      case 'confirmSingleAttack':
+      case 'endCombat':
+      case 'skipCombat':
+        if (clientStateBefore === 'playing_combat') {
+          deps.onTutorialGameplayAction('combat_acted');
         }
         return;
       default:
@@ -402,23 +433,40 @@ export const createMainInteractionController = (
             description:
               'A guided Easy Bi-Planetary mission. Follow the prompts to plot burns and land on the enemy world before the AI.',
           });
+        } else if (plan.playerSide !== undefined) {
+          startLocalGameFromMain(
+            deps.mainNetworkDeps,
+            plan.scenario,
+            undefined,
+            plan.playerSide,
+          );
         } else {
           startLocalGameFromMain(deps.mainNetworkDeps, plan.scenario);
         }
+        return;
+      case 'resumeLocalGame':
+        deps.resumeLocalGame?.();
+        return;
+      case 'discardLocalGame':
+        deps.discardLocalGame?.();
         return;
       case 'joinGame':
         deps.ctx.onboardingEntry = null;
         joinGame(plan.code, plan.playerToken);
         return;
       case 'command':
-        // When the top-bar × is clicked during replay playback, route it
-        // to exitReplay (→ /matches) rather than exitToMenu (→ /). The
-        // replay bar no longer has its own EXIT button.
+        // When the top-bar × is clicked during replay playback, return to
+        // Game Over summary for post-game replays (keeping the WebSocket
+        // alive), or exit to /matches for archived replays.
         if (
           plan.command.type === 'exitToMenu' &&
           deps.replayController.controlsSignal.peek().active
         ) {
-          deps.replayController.exitReplay();
+          if (deps.replayController.controlsSignal.peek().canReturnToSummary) {
+            deps.replayController.returnToSummary();
+          } else {
+            deps.replayController.exitReplay();
+          }
           return;
         }
         dispatch(plan.command);
@@ -428,6 +476,9 @@ export const createMainInteractionController = (
         return;
       case 'toggleReplay':
         void deps.replayController.toggleReplay();
+        return;
+      case 'returnReplayToSummary':
+        deps.replayController.returnToSummary();
         return;
       case 'exitReplay':
         deps.replayController.exitReplay();

@@ -20,7 +20,12 @@ import type {
 import type { PlanningState } from '../game/planning';
 import type { AnimationState } from './animation';
 import { getCombatOverlayHighlights, getCombatPreview } from './combat';
-import { drawOrdnanceVelocity, isOwnShipForViewer, scaledFont } from './draw';
+import {
+  drawOrdnanceVelocity,
+  isOwnShipForViewer,
+  scaledFont,
+  screenLineWidth,
+} from './draw';
 import {
   getDetonatedOrdnanceOverlay,
   getOrdnanceColor,
@@ -364,37 +369,68 @@ export const renderTorpedoGuidance = ({
     }
 
     if (isActive) {
+      const steps = accelSteps ?? 1;
+      const boost = HEX_DIRECTIONS[d];
+      const torpVel = {
+        dq: ship.velocity.dq + boost.dq * steps,
+        dr: ship.velocity.dr + boost.dr * steps,
+      };
       ctx.strokeStyle = isX2
-        ? 'rgba(255, 60, 60, 0.5)'
-        : 'rgba(255, 120, 60, 0.5)';
-      ctx.lineWidth = 1;
+        ? 'rgba(255, 72, 72, 0.72)'
+        : 'rgba(255, 138, 72, 0.72)';
+      ctx.lineWidth = screenLineWidth(1.6, zoom);
+      ctx.setLineDash([5, 4]);
       ctx.beginPath();
       ctx.moveTo(shipPos.x, shipPos.y);
-      ctx.lineTo(tp.x, tp.y);
+      let cursor = ship.position;
+      for (let step = 1; step <= 3; step++) {
+        cursor = hexAdd(cursor, torpVel);
+        const pt = hexToPixel(cursor, hexSize);
+        ctx.lineTo(pt.x, pt.y);
+      }
       ctx.stroke();
+      ctx.setLineDash([]);
 
+      cursor = ship.position;
+      ctx.fillStyle = isX2
+        ? 'rgba(255, 90, 90, 0.85)'
+        : 'rgba(255, 160, 90, 0.85)';
+      for (let step = 1; step <= 3; step++) {
+        cursor = hexAdd(cursor, torpVel);
+        const pt = hexToPixel(cursor, hexSize);
+        ctx.beginPath();
+        ctx.arc(pt.x, pt.y, 3.5, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      ctx.textAlign = 'center';
       ctx.fillStyle = 'rgba(255, 240, 200, 0.95)';
       ctx.font = scaledFont('bold 12px monospace', zoom);
-      ctx.fillText(`\u00d7${accelSteps ?? 1}`, tp.x, tp.y + 4);
+      ctx.fillText(`\u00d7${steps}`, tp.x, tp.y + 4);
     }
   }
 
+  const isTouchLayout =
+    typeof window !== 'undefined' && window.innerWidth <= 640;
+  const verb = isTouchLayout ? 'Tap' : 'Click';
   ctx.fillStyle = 'rgba(255, 120, 60, 0.9)';
   ctx.font = scaledFont('11px monospace', zoom);
   ctx.textAlign = 'center';
 
   if (accel !== null) {
-    const hint = isX2 ? 'click again to cancel' : 'click again for \u00d72';
+    const hint = isX2
+      ? `${verb.toLowerCase()} again to cancel`
+      : `${verb.toLowerCase()} again for \u00d72`;
     ctx.fillText(
       `TORPEDO \u00d7${accelSteps ?? 1} \u2014 ${hint}`,
       shipPos.x,
-      shipPos.y - 20,
+      shipPos.y - 20 / Math.max(zoom, 0.5),
     );
   } else {
     ctx.fillText(
-      'Click direction for torpedo boost',
+      `${verb} direction for torpedo boost`,
       shipPos.x,
-      shipPos.y - 20,
+      shipPos.y - 20 / Math.max(zoom, 0.5),
     );
   }
 };

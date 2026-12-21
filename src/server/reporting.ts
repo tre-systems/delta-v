@@ -505,21 +505,34 @@ export const insertEvent = async (
 // from the Worker's [triggers.crons] handler (or by a manual SQL run
 // documented in docs/OBSERVABILITY.md). Returns the number of rows
 // removed so the caller can log it.
+export const EVENTS_PURGE_BATCH_SIZE = 5000;
+export const EVENTS_PURGE_MAX_BATCHES = 10;
+
 export const purgeOldEvents = async (
   db: D1Database,
   maxAgeMs: number,
 ): Promise<number> => {
   const cutoff = Date.now() - maxAgeMs;
+  let totalDeleted = 0;
   try {
-    const result = await db
-      .prepare('DELETE FROM events WHERE ts < ?')
-      .bind(cutoff)
-      .run();
-    const meta = (result as { meta?: { changes?: number } }).meta;
-    return meta?.changes ?? 0;
+    for (let batch = 0; batch < EVENTS_PURGE_MAX_BATCHES; batch++) {
+      const result = await db
+        .prepare(
+          'DELETE FROM events WHERE rowid IN (SELECT rowid FROM events WHERE ts < ? LIMIT ?)',
+        )
+        .bind(cutoff, EVENTS_PURGE_BATCH_SIZE)
+        .run();
+      const meta = (result as { meta?: { changes?: number } }).meta;
+      const deleted = meta?.changes ?? 0;
+      totalDeleted += deleted;
+      if (deleted < EVENTS_PURGE_BATCH_SIZE) {
+        break;
+      }
+    }
+    return totalDeleted;
   } catch (err) {
     console.error('[D1 purgeOldEvents failed]', err);
-    return 0;
+    return totalDeleted;
   }
 };
 

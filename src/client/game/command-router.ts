@@ -187,10 +187,11 @@ const astrogationHandlers = {
     deps.ctx.planningState.setShipLanding(shipId, !current);
     if (!current) {
       deps.ctx.planningState.setShipOverload(shipId, null);
-      // Auto-set a burn so confirm works immediately
+      // Auto-set a synthetic burn so confirm works immediately; toggling LAND
+      // off removes it cleanly if the player didn't plot a manual burn.
       const burn = deps.ctx.planningState.burns.get(shipId);
       if (burn === undefined || burn === null) {
-        deps.ctx.planningState.setShipBurn(shipId, 0, true);
+        deps.ctx.planningState.setShipBurn(shipId, 0, true, true);
       }
       deps.ctx.planningState.acknowledgeShip(shipId);
       playConfirm();

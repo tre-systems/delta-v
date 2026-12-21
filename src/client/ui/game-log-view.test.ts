@@ -5,11 +5,17 @@ import { createGameLogView } from './game-log-view';
 
 const installFixture = () => {
   document.body.innerHTML = `
-    <div id="gameLog" hidden></div>
-    <div id="logEntries"></div>
-    <div id="chatInputRow" hidden></div>
-    <input id="chatInput" />
-    <button id="chatSendBtn"></button>
+    <div id="gameLog" hidden>
+      <div class="game-log-header">
+        <span class="game-log-title">Flight Log</span>
+        <button type="button" id="gameLogCloseBtn">&times;</button>
+      </div>
+      <div id="logEntries"></div>
+      <div id="chatInputRow" hidden>
+        <input id="chatInput" />
+        <button id="chatSendBtn"></button>
+      </div>
+    </div>
     <div id="logLatestBar" hidden>
       <span id="logLatestText"></span>
     </div>
@@ -133,10 +139,14 @@ describe('GameLogView', () => {
     expect(latestText.className).toContain('log-env');
   });
 
-  it('closes expanded log when clicking on it', () => {
+  it('keeps expanded log open when clicking entries and collapses via header close button', () => {
     Object.defineProperty(window, 'innerWidth', { value: 400, writable: true });
     const view = createGameLogView({ onChat: vi.fn() });
     const gameLog = document.getElementById('gameLog') as HTMLElement;
+    const logEntries = document.getElementById('logEntries') as HTMLElement;
+    const closeBtn = document.getElementById(
+      'gameLogCloseBtn',
+    ) as HTMLButtonElement;
     const latestBar = document.getElementById('logLatestBar') as HTMLElement;
 
     view.setScreenMode('hud');
@@ -145,7 +155,12 @@ describe('GameLogView', () => {
     expect(gameLog.hasAttribute('hidden')).toBe(false);
     expect(gameLog.style.display).toBe('flex');
 
-    gameLog.click();
+    // Clicking inside log entries does not collapse the drawer
+    logEntries.click();
+    expect(gameLog.hasAttribute('hidden')).toBe(false);
+
+    // Explicit × button collapses the drawer cleanly
+    closeBtn.click();
     expect(gameLog.hasAttribute('hidden')).toBe(true);
     expect(latestBar.hasAttribute('hidden')).toBe(false);
     expect(latestBar.style.display).toBe('block');

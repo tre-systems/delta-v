@@ -208,7 +208,7 @@ describe('import boundaries', () => {
       const lines = readFileSync(filePath, 'utf8').split('\n');
       for (let i = 0; i < lines.length; i++) {
         const line = lines[i].replace(/\/\/.*$/, '');
-        if (/Math\.random/.test(line) && !/=\s*Math\.random\b/.test(line)) {
+        if (/Math\.random/.test(line)) {
           violations.push(`${rel}:${i + 1}`);
         }
       }

@@ -36,28 +36,20 @@
         "originalOwner": 0,
         "position": {
           "q": -9,
-          "r": 5
+          "r": 6
         },
         "lastMovementPath": [
-          {
-            "q": -11,
-            "r": 4
-          },
-          {
-            "q": -10,
-            "r": 4
-          },
           {
             "q": -10,
             "r": 5
           },
           {
             "q": -9,
-            "r": 5
+            "r": 6
           }
         ],
         "velocity": {
-          "dq": 2,
+          "dq": 1,
           "dr": 1
         },
         "fuel": 8,
@@ -83,28 +75,20 @@
         "originalOwner": 0,
         "position": {
           "q": -9,
-          "r": 5
+          "r": 6
         },
         "lastMovementPath": [
-          {
-            "q": -11,
-            "r": 4
-          },
-          {
-            "q": -10,
-            "r": 4
-          },
           {
             "q": -10,
             "r": 5
           },
           {
             "q": -9,
-            "r": 5
+            "r": 6
           }
         ],
         "velocity": {
-          "dq": 2,
+          "dq": 1,
           "dr": 1
         },
         "fuel": 38,

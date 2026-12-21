@@ -1463,4 +1463,288 @@ describe('projectGameStateFromStream derived visibility', () => {
     expect(a?.detected).toBe(true);
     expect(b?.detected).toBe(true);
   });
+
+  it('runs applyDetection at every movement-resolution boundary across multi-turn streams', () => {
+    const base = createGameOrThrow(
+      SCENARIOS.biplanetary,
+      map,
+      asGameId('DETECT-MULTI'),
+      findBaseHex,
+    );
+    const ship0 = base.ships[0];
+    const ship1 = base.ships[1];
+    ship0.lifecycle = 'active';
+    ship1.lifecycle = 'active';
+    ship0.position = { q: 10, r: 10 };
+    ship1.position = { q: 18, r: 10 };
+    ship0.detected = false;
+    ship1.detected = false;
+
+    const projected = projectGameStateFromStream(
+      [
+        // Turn 1: ship1 moves within 2 hexes of ship0 (detection range 3) -> both detected!
+        {
+          gameId: asGameId('DETECT-MULTI'),
+          seq: 1,
+          ts: 1,
+          actor: 1,
+          event: {
+            type: 'shipMoved',
+            shipId: ship1.id,
+            from: { q: 18, r: 10 },
+            to: { q: 12, r: 10 },
+            path: [
+              { q: 18, r: 10 },
+              { q: 12, r: 10 },
+            ],
+            fuelSpent: 0,
+            fuelRemaining: ship1.fuel,
+            newVelocity: { dq: 0, dr: 0 },
+            lifecycle: 'active',
+            overloadUsed: false,
+            pendingGravityEffects: [],
+          },
+        },
+        {
+          gameId: asGameId('DETECT-MULTI'),
+          seq: 2,
+          ts: 2,
+          actor: 1,
+          event: { type: 'turnAdvanced', turn: 2, activePlayer: 0 },
+        },
+        // Turn 2: ship0 moves far away (out of range), but MUST stay detected!
+        {
+          gameId: asGameId('DETECT-MULTI'),
+          seq: 3,
+          ts: 3,
+          actor: 0,
+          event: {
+            type: 'shipMoved',
+            shipId: ship0.id,
+            from: { q: 10, r: 10 },
+            to: { q: -20, r: 10 },
+            path: [
+              { q: 10, r: 10 },
+              { q: -20, r: 10 },
+            ],
+            fuelSpent: 0,
+            fuelRemaining: ship0.fuel,
+            newVelocity: { dq: 0, dr: 0 },
+            lifecycle: 'active',
+            overloadUsed: false,
+            pendingGravityEffects: [],
+          },
+        },
+      ],
+      map,
+      base,
+    );
+    expect(projected.ok).toBe(true);
+    if (!projected.ok) return;
+    expect(projected.value.ships[0].detected).toBe(true);
+    expect(projected.value.ships[1].detected).toBe(true);
+  });
+
+  it('projects heroismAvailable, escapeMoralVictoryAchieved, totalFuelSpent, and cargoTransferred', () => {
+    // 1. Heroism award & one-time consumption + Escape moral victory persisting across recovery
+    const escBase = createGameOrThrow(
+      SCENARIOS.escape,
+      map,
+      asGameId('PROJ-HERO'),
+      findBaseHex,
+    );
+    escBase.phase = 'combat';
+    escBase.activePlayer = 0;
+    const pilgrim = escBase.ships[0]; // transport (combat 1)
+    const enforcer = escBase.ships.find((s) => s.owner === 1); // corvette (combat 2)
+    if (!enforcer) throw new Error('expected enforcer');
+
+    const heroProj = projectGameStateFromStream(
+      [
+        // Underdog pilgrim (1) hits enforcer (2) for D2 -> earns heroism + moral victory!
+        {
+          gameId: asGameId('PROJ-HERO'),
+          seq: 1,
+          ts: 1,
+          actor: 0,
+          event: {
+            type: 'combatAttack',
+            attackerIds: [pilgrim.id],
+            targetId: enforcer.id,
+            targetType: 'ship',
+            attackType: 'gun',
+            odds: '1:2',
+            attackStrength: 1,
+            defendStrength: 2,
+            rangeMod: 0,
+            velocityMod: 0,
+            roll: 6,
+            modifiedRoll: 6,
+            damageType: 'disabled',
+            disabledTurns: 2,
+          },
+        },
+        // Turn advances twice so enforcer recovers to D1; moral victory must remain true!
+        {
+          gameId: asGameId('PROJ-HERO'),
+          seq: 2,
+          ts: 2,
+          actor: 0,
+          event: { type: 'turnAdvanced', turn: 1, activePlayer: 1 },
+        },
+        {
+          gameId: asGameId('PROJ-HERO'),
+          seq: 3,
+          ts: 3,
+          actor: 1,
+          event: { type: 'turnAdvanced', turn: 2, activePlayer: 0 },
+        },
+        // Pilgrim attacks again -> consumes one-time heroism (miss, does not re-earn).
+        {
+          gameId: asGameId('PROJ-HERO'),
+          seq: 4,
+          ts: 4,
+          actor: 0,
+          event: {
+            type: 'combatAttack',
+            attackerIds: [pilgrim.id],
+            targetId: enforcer.id,
+            targetType: 'ship',
+            attackType: 'gun',
+            odds: '1:2',
+            attackStrength: 1,
+            defendStrength: 2,
+            rangeMod: 0,
+            velocityMod: 0,
+            roll: 1,
+            modifiedRoll: 2,
+            damageType: 'none',
+            disabledTurns: 0,
+          },
+        },
+      ],
+      map,
+      escBase,
+    );
+    expect(heroProj.ok).toBe(true);
+    if (!heroProj.ok) return;
+    expect(heroProj.value.escapeMoralVictoryAchieved).toBe(true);
+    expect(
+      heroProj.value.ships.find((s) => s.id === pilgrim.id)?.heroismAvailable,
+    ).toBe(false);
+
+    // 2. Grand Tour totalFuelSpent excludes crashed moves and includes surviving moves
+    const tourBase = createGameOrThrow(
+      SCENARIOS.grandTour,
+      map,
+      asGameId('PROJ-FUEL'),
+      findBaseHex,
+    );
+    const p0Ship = tourBase.ships[0];
+    const p1Ship = tourBase.ships[1];
+    const fuelProj = projectGameStateFromStream(
+      [
+        {
+          gameId: asGameId('PROJ-FUEL'),
+          seq: 1,
+          ts: 1,
+          actor: 0,
+          event: {
+            type: 'shipMoved',
+            shipId: p0Ship.id,
+            from: p0Ship.position,
+            to: { q: p0Ship.position.q + 1, r: p0Ship.position.r },
+            path: [
+              p0Ship.position,
+              { q: p0Ship.position.q + 1, r: p0Ship.position.r },
+            ],
+            fuelSpent: 1,
+            fuelRemaining: p0Ship.fuel - 1,
+            newVelocity: { dq: 1, dr: 0 },
+            lifecycle: 'active',
+            overloadUsed: false,
+            pendingGravityEffects: [],
+          },
+        },
+        {
+          gameId: asGameId('PROJ-FUEL'),
+          seq: 2,
+          ts: 2,
+          actor: 0,
+          event: { type: 'turnAdvanced', turn: 1, activePlayer: 1 },
+        },
+        {
+          gameId: asGameId('PROJ-FUEL'),
+          seq: 3,
+          ts: 3,
+          actor: 1,
+          event: {
+            type: 'shipMoved',
+            shipId: p1Ship.id,
+            from: p1Ship.position,
+            to: { q: p1Ship.position.q + 1, r: p1Ship.position.r },
+            path: [
+              p1Ship.position,
+              { q: p1Ship.position.q + 1, r: p1Ship.position.r },
+            ],
+            fuelSpent: 1,
+            fuelRemaining: p1Ship.fuel - 1,
+            newVelocity: { dq: 1, dr: 0 },
+            lifecycle: 'active',
+            overloadUsed: false,
+            pendingGravityEffects: [],
+          },
+        },
+        {
+          gameId: asGameId('PROJ-FUEL'),
+          seq: 4,
+          ts: 4,
+          actor: 1,
+          event: {
+            type: 'shipCrashed',
+            shipId: p1Ship.id,
+            hex: { q: p1Ship.position.q + 1, r: p1Ship.position.r },
+          },
+        },
+      ],
+      map,
+      tourBase,
+    );
+    expect(fuelProj.ok).toBe(true);
+    if (!fuelProj.ok) return;
+    expect(fuelProj.value.players[0].totalFuelSpent).toBe(1);
+    expect(fuelProj.value.players[1].totalFuelSpent).toBe(0);
+
+    // 3. cargoTransferred consumes source free capacity (cargoUsed += amount) and reloads target (cargoUsed -= amount)
+    const convoyBase = createGameOrThrow(
+      SCENARIOS.convoy,
+      map,
+      asGameId('PROJ-CARGO'),
+      findBaseHex,
+    );
+    convoyBase.ships[0].cargoUsed = 0;
+    convoyBase.ships[2].cargoUsed = 20;
+    const cargoProj = projectGameStateFromStream(
+      [
+        {
+          gameId: asGameId('PROJ-CARGO'),
+          seq: 1,
+          ts: 1,
+          actor: 0,
+          event: {
+            type: 'cargoTransferred',
+            fromShipId: convoyBase.ships[0].id,
+            toShipId: convoyBase.ships[2].id,
+            amount: 10,
+          },
+        },
+      ],
+      map,
+      convoyBase,
+    );
+    expect(cargoProj.ok).toBe(true);
+    if (!cargoProj.ok) return;
+    expect(cargoProj.value.ships[0].cargoUsed).toBe(10);
+    expect(cargoProj.value.ships[2].cargoUsed).toBe(10);
+  });
 });

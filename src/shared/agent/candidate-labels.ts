@@ -155,12 +155,15 @@ const describeAstrogationDetails = (
     const ship = findShip(state, order.shipId);
     if (!ship || ship.owner !== playerId) continue;
 
-    // Fuel accounting
-    totalFuelBefore += ship.fuel;
+    // Fuel accounting (exclude unlimited-fuel ships like Torch / Orbital Base)
     const stats = SHIP_STATS[ship.type];
-    totalFuelCapacity += isUnlimited(stats.fuel) ? 0 : stats.fuel;
-    if (order.burn !== null) totalCost += 1;
-    if (order.overload !== null) totalCost += 1;
+    const unlimitedFuel = isUnlimited(ship.fuel) || isUnlimited(stats.fuel);
+    if (!unlimitedFuel) {
+      totalFuelBefore += ship.fuel;
+      totalFuelCapacity += stats.fuel;
+      if (order.burn !== null) totalCost += 1;
+      if (order.overload !== null) totalCost += 1;
+    }
 
     // Project destination: velocity + burn + overload + pending gravity
     let dq = ship.velocity.dq;
@@ -240,13 +243,20 @@ const reasoningFor = (
   map: SolarSystemMap,
 ): string => {
   const recommended = index === 0;
+  const isSkipAction =
+    action.type === 'skipOrdnance' ||
+    action.type === 'skipCombat' ||
+    action.type === 'skipLogistics' ||
+    action.type === 'endCombat';
   const prefix = recommended
-    ? 'Hard-difficulty AI recommendation'
-    : index === 1
-      ? 'Normal-difficulty alternative'
-      : index === 2
-        ? 'Easy-difficulty alternative'
-        : 'Bare skip option';
+    ? 'Recommended action'
+    : isSkipAction
+      ? 'Skip option'
+      : index === 1
+        ? 'Normal-difficulty alternative'
+        : index === 2
+          ? 'Easy-difficulty alternative'
+          : 'Tactical alternative';
 
   switch (action.type) {
     case 'astrogation': {

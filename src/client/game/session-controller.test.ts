@@ -391,6 +391,55 @@ describe('session-controller', () => {
     expect(deps.calls.runLocalAI).toBeUndefined();
   });
 
+  it('always assigns Training Flight human players to Seat 0', () => {
+    (globalThis as Record<string, unknown>).__DELTAV_FORCE_PLAYER_SIDE = 1;
+    const randomSpy = vi.spyOn(Math, 'random').mockReturnValue(0.99);
+    try {
+      const deps = createLocalGameDeps();
+      deps.ctx.onboardingEntry = 'training';
+
+      startLocalGameSession(deps, 'biplanetary');
+
+      expect(deps.ctx.playerId).toBe(0);
+      expect(deps.calls.setState).toEqual([['playing_astrogation']]);
+      expect(deps.calls.runLocalAI).toBeUndefined();
+    } finally {
+      randomSpy.mockRestore();
+    }
+  });
+
+  it('defers AI turn 1 until after the scenario briefing is dismissed', () => {
+    const deps = createLocalGameDeps();
+
+    startLocalGameSession(deps, 'blockade', 1);
+
+    expect(deps.ctx.playerId).toBe(1);
+    expect(deps.calls.setState).toEqual([['playing_opponentTurn']]);
+    expect(deps.calls.runLocalAI).toBeUndefined();
+    expect(deps.calls.showScenarioBriefing).toHaveLength(1);
+
+    const onDismiss = deps.calls.showScenarioBriefing?.[0]?.[2] as
+      | (() => void)
+      | undefined;
+    expect(typeof onDismiss).toBe('function');
+    onDismiss?.();
+
+    expect(deps.calls.runLocalAI).toEqual([[]]);
+  });
+
+  it('honors an explicit preferred side and preserves it on local rematch', () => {
+    (globalThis as Record<string, unknown>).__DELTAV_FORCE_PLAYER_SIDE =
+      undefined;
+    const deps = createLocalGameDeps();
+
+    startLocalGameSession(deps, 'blockade', 1);
+    expect(deps.ctx.playerId).toBe(1);
+    expect(deps.ctx.localPlayerSide).toBe(1);
+
+    startLocalGameSession(deps, 'blockade');
+    expect(deps.ctx.playerId).toBe(1);
+  });
+
   it('restores a local game session from a stored snapshot', () => {
     const deps = createLocalGameDeps();
     const restoredState = createState({
@@ -663,11 +712,18 @@ describe('session-controller', () => {
     expect(deps.calls.exitToMenu).toBeUndefined();
   });
 
-  it('clears the active session when returning to menu', () => {
+  it('clears the active session and overlays when returning to menu', () => {
     const deps = createExitToMenuDeps();
+    const hideGameOver = vi.fn();
+    const hideScenarioBriefing = vi.fn();
+    deps.hideGameOver = hideGameOver;
+    deps.hideScenarioBriefing = hideScenarioBriefing;
+    deps.ctx.localPlayerSide = 1;
 
     exitToMenuSession(deps);
 
+    expect(hideGameOver).toHaveBeenCalledOnce();
+    expect(hideScenarioBriefing).toHaveBeenCalledOnce();
     expect(deps.calls.stopPing).toHaveLength(1);
     expect(deps.calls.stopTurnTimer).toHaveLength(1);
     expect(deps.calls.closeConnection).toHaveLength(1);
@@ -676,6 +732,7 @@ describe('session-controller', () => {
     expect(deps.ctx.gameState).toBeNull();
     expect(deps.ctx.isLocalGame).toBe(false);
     expect(deps.ctx.latencyMs).toBe(-1);
+    expect(deps.ctx.localPlayerSide).toBeNull();
     expect(deps.ctx.opponentDisconnectDeadlineMs).toBeNull();
     expect(deps.ctx.playerId).toBe(-1);
     expect(deps.ctx.reconnectOverlayState).toBeNull();

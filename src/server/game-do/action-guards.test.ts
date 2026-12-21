@@ -210,6 +210,59 @@ describe('buildActionRejected', () => {
     expect(msg.state).toBe(state);
     expect(msg.idempotencyKey).toBe('abc');
   });
+
+  it('filters hidden enemy identities and enemy pending orders for the submitter', () => {
+    const escapeState = createGameOrThrow(
+      SCENARIOS.escape,
+      buildSolarSystemMap(),
+      asGameId('HIDE1'),
+      findBaseHex,
+    );
+    const p0Ship = escapeState.ships.find((ship) => ship.owner === 0);
+    if (!p0Ship) throw new Error('expected player 0 ship');
+    p0Ship.identity = { hasFugitives: true, revealed: false };
+    escapeState.activePlayer = 0;
+    escapeState.pendingAstrogationOrders = [
+      { shipId: p0Ship.id, burn: 2, overload: null },
+    ];
+
+    const enemyRejection = buildActionRejected(
+      { reason: 'wrongActivePlayer', message: 'not your turn' },
+      escapeState,
+      undefined,
+      1,
+    );
+    const leakedShip = enemyRejection.state.ships.find(
+      (ship) => ship.id === p0Ship.id,
+    );
+    expect(leakedShip?.identity).toBeUndefined();
+    expect(enemyRejection.state.pendingAstrogationOrders).toBeNull();
+
+    const ownRejection = buildActionRejected(
+      { reason: 'staleTurn', message: 'turn drift' },
+      escapeState,
+      undefined,
+      0,
+    );
+    const ownShip = ownRejection.state.ships.find(
+      (ship) => ship.id === p0Ship.id,
+    );
+    expect(ownShip?.identity).toEqual({ hasFugitives: true, revealed: false });
+    expect(ownRejection.state.pendingAstrogationOrders).toEqual(
+      escapeState.pendingAstrogationOrders,
+    );
+
+    const anonymousRejection = buildActionRejected(
+      { reason: 'invalidInput', message: 'bad' },
+      escapeState,
+      undefined,
+    );
+    expect(
+      anonymousRejection.state.ships.find((ship) => ship.id === p0Ship.id)
+        ?.identity,
+    ).toBeUndefined();
+    expect(anonymousRejection.state.pendingAstrogationOrders).toBeNull();
+  });
 });
 
 describe('buildActionAccepted', () => {

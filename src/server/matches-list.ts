@@ -391,7 +391,7 @@ export interface LiveMatchListingResponse {
 
 export const handleLiveMatchesList = async (
   env: Pick<Env, 'MATCHMAKER'>,
-  opts?: { includeHidden?: boolean },
+  opts?: { includeHidden?: boolean; playerKey?: string },
 ): Promise<Response> => {
   if (!env.MATCHMAKER) {
     return Response.json({ matches: [] } satisfies LiveMatchListingResponse, {
@@ -401,9 +401,13 @@ export const handleLiveMatchesList = async (
 
   try {
     const stub = env.MATCHMAKER.get(env.MATCHMAKER.idFromName('global'));
+    const params = new URLSearchParams();
+    if (opts?.includeHidden) params.set('includeHidden', '1');
+    if (opts?.playerKey) params.set('playerKey', opts.playerKey);
+    const qs = params.toString();
     const res = await stub.fetch(
       new Request(
-        `https://matchmaker.internal/live/list${opts?.includeHidden ? '?includeHidden=1' : ''}`,
+        `https://matchmaker.internal/live/list${qs ? `?${qs}` : ''}`,
         { method: 'GET' },
       ),
     );

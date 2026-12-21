@@ -272,7 +272,7 @@ describe('ui hud helpers', () => {
         }),
       ),
     ).toMatchObject({
-      statusText: 'Blocked: Mine: needs a course change · Press Skip (S)',
+      statusText: 'Blocked: Mine: needs a course change · Press Skip (X)',
     });
   });
 
@@ -595,5 +595,28 @@ describe('ui hud helpers', () => {
         }),
       ).statusText,
     ).toBe('Set burn');
+  });
+
+  it('displays MOVEMENT phase while ships animate instead of prematurely showing ASTROGATION', () => {
+    const active = buildHUDView(
+      buildInput({ phase: 'movement', isMyTurn: true }),
+    );
+    expect(active.phaseText).toBe('MOVEMENT');
+    expect(active.confirmVisible).toBe(false);
+
+    const waiting = buildHUDView(
+      buildInput({ phase: 'movement', isMyTurn: false }),
+    );
+    expect(waiting.phaseText).toBe('MOVEMENT');
+
+    const spectator = buildHUDView(
+      buildInput({
+        phase: 'movement',
+        isMyTurn: false,
+        isSpectator: true,
+        activePlayer: 1,
+      }),
+    );
+    expect(spectator.phaseText).toBe('P2 MOVEMENT');
   });
 });

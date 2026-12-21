@@ -2,9 +2,22 @@ import { readFileSync } from 'node:fs';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { must } from '../../shared/assert';
 import type { MovementResult } from '../../shared/engine/game-engine';
-import type { GameState } from '../../shared/types/domain';
+import { ErrorCode, type GameState } from '../../shared/types/domain';
 import type { S2C } from '../../shared/types/protocol';
 import type { Env } from './game-do';
+
+const buildBotActionSpy = vi.hoisted(() => vi.fn());
+
+vi.mock('./bot', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('./bot')>();
+  return {
+    ...actual,
+    buildBotAction: (...args: Parameters<typeof actual.buildBotAction>) => {
+      buildBotActionSpy(...args);
+      return actual.buildBotAction(...args);
+    },
+  };
+});
 
 vi.mock('cloudflare:workers', () => ({
   DurableObject: class DurableObject {
@@ -1918,5 +1931,302 @@ describe('GameDO', () => {
       asGameId('SYS01-m1'),
     );
     expect(stream[0]?.actor).toBeNull();
+  });
+
+  it('filters enemy hidden identities and pending orders on WS actionRejected and broadcasts', async () => {
+    const ctx = createCtx();
+    await ctx.storage.put('roomConfig', {
+      code: 'HIDE2',
+      scenario: 'escape',
+      playerTokens: ['A'.repeat(32), 'B'.repeat(32)],
+      players: [
+        { playerKey: 'human_p0', username: 'P0', kind: 'human' },
+        { playerKey: 'human_p1', username: 'P1', kind: 'human' },
+      ],
+    });
+    await ctx.storage.put('gameCode', 'HIDE2');
+    const game = createGameDO(ctx);
+    const p0ws = createSocket();
+    const p1ws = createSocket();
+    ctx.acceptWebSocket(p0ws, ['player:0']);
+    ctx.acceptWebSocket(p1ws, ['player:1']);
+
+    await (game as unknown as { initGame: () => Promise<void> }).initGame();
+    const state = must(
+      await getProjectedCurrentStateRaw(
+        ctx.storage as unknown as DurableObjectStorage,
+        asGameId('HIDE2-m1'),
+      ),
+    );
+    const p0Ship = must(state.ships.find((ship) => ship.owner === 0));
+    p0Ship.identity = { hasFugitives: true, revealed: false };
+    state.activePlayer = 0;
+    state.phase = 'astrogation';
+    state.pendingAstrogationOrders = [
+      { shipId: p0Ship.id, burn: 1, overload: null },
+    ];
+    await ctx.storage.put('currentState', state);
+    (
+      game as unknown as {
+        currentStateCache: { gameId: string; state: GameState } | null;
+      }
+    ).currentStateCache = null;
+
+    // 1. Broadcast with pendingAstrogationOrders hides orders from non-active player
+    p0ws.sent.length = 0;
+    p1ws.sent.length = 0;
+    (
+      game as unknown as { broadcastStateChange: (s: GameState) => void }
+    ).broadcastStateChange(state);
+    const p1Broadcast = JSON.parse(must(p1ws.sent[0])) as Extract<
+      S2C,
+      { type: 'stateUpdate' }
+    >;
+    expect(p1Broadcast.state.pendingAstrogationOrders).toBeNull();
+    expect(
+      p1Broadcast.state.ships.find((s) => s.id === p0Ship.id)?.identity,
+    ).toBeUndefined();
+
+    // 2. Rejected WS action from player 1 (engine NOT_YOUR_TURN) must not leak hidden identity or pending orders
+    p1ws.sent.length = 0;
+    await game.webSocketMessage(
+      p1ws as unknown as WebSocket,
+      JSON.stringify({ type: 'astrogation', orders: [] }),
+    );
+    const p1Rejected = JSON.parse(must(p1ws.sent[0])) as Extract<
+      S2C,
+      { type: 'actionRejected' }
+    >;
+    expect(p1Rejected.type).toBe('actionRejected');
+    expect(p1Rejected.submitterPlayerId).toBe(1);
+    expect(p1Rejected.state.pendingAstrogationOrders).toBeNull();
+    expect(
+      p1Rejected.state.ships.find((s) => s.id === p0Ship.id)?.identity,
+    ).toBeUndefined();
+  });
+
+  it('rejects mid-game rematch messages in human-vs-agent rooms without wiping the live match', async () => {
+    const ctx = createCtx();
+    await ctx.storage.put('roomConfig', {
+      code: 'NOREM',
+      scenario: 'duel',
+      playerTokens: ['A'.repeat(32), 'B'.repeat(32)],
+      players: [
+        { playerKey: 'human_p0', username: 'P0', kind: 'human' },
+        {
+          playerKey: OFFICIAL_QUICK_MATCH_BOT_PLAYER_KEY,
+          username: OFFICIAL_QUICK_MATCH_BOT_USERNAME,
+          kind: 'agent',
+        },
+      ],
+    });
+    await ctx.storage.put('gameCode', 'NOREM');
+    const game = createGameDO(ctx);
+    const p0ws = createSocket();
+    ctx.acceptWebSocket(p0ws, ['player:0']);
+
+    await (game as unknown as { initGame: () => Promise<void> }).initGame();
+    const initialMatchNumber = await ctx.storage.get<number>('matchNumber');
+    expect(initialMatchNumber).toBe(1);
+
+    p0ws.sent.length = 0;
+    await game.webSocketMessage(
+      p0ws as unknown as WebSocket,
+      JSON.stringify({ type: 'rematch' }),
+    );
+
+    expect(await ctx.storage.get<number>('matchNumber')).toBe(1);
+    expect(await ctx.storage.get('rematchRequests')).toBeUndefined();
+    const messages = p0ws.sent.map((raw) => JSON.parse(raw) as S2C);
+    expect(messages.some((m) => m.type === 'gameStart')).toBe(false);
+    expect(messages.some((m) => m.type === 'rematchPending')).toBe(false);
+    expect(messages).toContainEqual({
+      type: 'error',
+      code: ErrorCode.NOT_ALLOWED,
+      message: 'Rematch is only available after the game ends',
+    });
+  });
+
+  it('writes non-empty match archive to R2 before purging storage on inactivity timeout', async () => {
+    vi.spyOn(Date, 'now').mockReturnValue(200_000);
+    const ctx = createCtx();
+    const r2Objects = new Map<string, string>();
+    const r2 = {
+      head: vi.fn(async (key: string) => (r2Objects.has(key) ? { key } : null)),
+      put: vi.fn(async (key: string, value: string) => {
+        // Confirm DO storage has NOT been purged yet while archiving reads it.
+        r2Objects.set(key, value);
+      }),
+    } as unknown as R2Bucket;
+
+    await ctx.storage.put('roomConfig', {
+      code: 'ARCH1',
+      scenario: 'duel',
+      playerTokens: ['A'.repeat(32), 'B'.repeat(32)],
+      players: [
+        { playerKey: 'human_p0', username: 'Reyes', kind: 'human' },
+        { playerKey: 'human_p1', username: 'Kepler', kind: 'human' },
+      ],
+    });
+    await ctx.storage.put('gameCode', 'ARCH1');
+    const game = createGameDO(ctx, { MATCH_ARCHIVE: r2 });
+
+    await (game as unknown as { initGame: () => Promise<void> }).initGame();
+    await ctx.storage.put('inactivityAt', 199_000);
+    await game.alarm();
+
+    const archivedRaw = r2Objects.get('matches/ARCH1-m1.json');
+    expect(archivedRaw).toBeDefined();
+    const archived = JSON.parse(must(archivedRaw)) as {
+      eventStream: unknown[];
+      matchSeed: number | null;
+    };
+    expect(archived.eventStream.length).toBeGreaterThan(0);
+    expect(archived.matchSeed).not.toBeNull();
+    // Per-match DO storage IS purged after archiving completed.
+    expect(await ctx.storage.get('matchSeed:ARCH1-m1')).toBeUndefined();
+    expect(await ctx.storage.get('eventChunkCount:ARCH1-m1')).toBeUndefined();
+  });
+
+  it('autoplays seat 1 bot during fleetBuilding and stops re-scheduling ready seat 0 bots', async () => {
+    vi.spyOn(Date, 'now').mockReturnValue(500_000);
+    // 1. Human seat 0 vs Official Bot seat 1 in interplanetaryWar (starts in fleetBuilding)
+    const ctx1 = createCtx();
+    const { db: db1, events: events1 } = createEventsDb();
+    await ctx1.storage.put('roomConfig', {
+      code: 'FLT01',
+      scenario: 'interplanetaryWar',
+      playerTokens: ['A'.repeat(32), 'B'.repeat(32)],
+      players: [
+        { playerKey: 'human_p0', username: 'Human', kind: 'human' },
+        {
+          playerKey: OFFICIAL_QUICK_MATCH_BOT_PLAYER_KEY,
+          username: OFFICIAL_QUICK_MATCH_BOT_USERNAME,
+          kind: 'agent',
+        },
+      ],
+    });
+    await ctx1.storage.put('gameCode', 'FLT01');
+    const game1 = createGameDO(ctx1, { DB: db1 });
+    await (game1 as unknown as { initGame: () => Promise<void> }).initGame();
+
+    expect(await ctx1.storage.get<number>('botTurnAt')).toBe(
+      500_000 + BOT_THINK_TIME_MS,
+    );
+
+    await (
+      game1 as unknown as { runBotTurn: () => Promise<void> }
+    ).runBotTurn();
+
+    const afterBot1 = must(
+      await getProjectedCurrentStateRaw(
+        ctx1.storage as unknown as DurableObjectStorage,
+        asGameId('FLT01-m1'),
+      ),
+    );
+    expect(afterBot1.phase).toBe('fleetBuilding');
+    expect(afterBot1.players[0].ready).toBe(false);
+    expect(afterBot1.players[1].ready).toBe(true);
+    // No unready bot remains -> botTurnAt must be cleared.
+    expect(await ctx1.storage.get<number>('botTurnAt')).toBeUndefined();
+    expect(events1.some((e) => e.event === 'game_do_engine_error')).toBe(false);
+
+    // 2. Official Bot seat 0 vs Human seat 1: after seat 0 readies, botTurnAt clears instead of looping STATE_CONFLICT
+    const ctx2 = createCtx();
+    const { db: db2, events: events2 } = createEventsDb();
+    await ctx2.storage.put('roomConfig', {
+      code: 'FLT02',
+      scenario: 'interplanetaryWar',
+      playerTokens: ['A'.repeat(32), 'B'.repeat(32)],
+      players: [
+        {
+          playerKey: OFFICIAL_QUICK_MATCH_BOT_PLAYER_KEY,
+          username: OFFICIAL_QUICK_MATCH_BOT_USERNAME,
+          kind: 'agent',
+        },
+        { playerKey: 'human_p1', username: 'Human', kind: 'human' },
+      ],
+    });
+    await ctx2.storage.put('gameCode', 'FLT02');
+    const game2 = createGameDO(ctx2, { DB: db2 });
+    await (game2 as unknown as { initGame: () => Promise<void> }).initGame();
+
+    expect(await ctx2.storage.get<number>('botTurnAt')).toBe(
+      500_000 + BOT_THINK_TIME_MS,
+    );
+
+    await (
+      game2 as unknown as { runBotTurn: () => Promise<void> }
+    ).runBotTurn();
+
+    const afterBot0 = must(
+      await getProjectedCurrentStateRaw(
+        ctx2.storage as unknown as DurableObjectStorage,
+        asGameId('FLT02-m1'),
+      ),
+    );
+    expect(afterBot0.phase).toBe('fleetBuilding');
+    expect(afterBot0.players[0].ready).toBe(true);
+    expect(afterBot0.players[1].ready).toBe(false);
+    expect(await ctx2.storage.get<number>('botTurnAt')).toBeUndefined();
+    expect(events2.some((e) => e.event === 'game_do_engine_error')).toBe(false);
+  });
+
+  it('filters hidden enemy identities before passing state to buildBotAction in runBotTurn', async () => {
+    buildBotActionSpy.mockClear();
+    const ctx = createCtx();
+    await ctx.storage.put('roomConfig', {
+      code: 'HIDEB',
+      scenario: 'escape',
+      playerTokens: ['A'.repeat(32), 'B'.repeat(32)],
+      players: [
+        { playerKey: 'human_p0', username: 'Fugitive', kind: 'human' },
+        {
+          playerKey: OFFICIAL_QUICK_MATCH_BOT_PLAYER_KEY,
+          username: OFFICIAL_QUICK_MATCH_BOT_USERNAME,
+          kind: 'agent',
+        },
+      ],
+    });
+    await ctx.storage.put('gameCode', 'HIDEB');
+    const game = createGameDO(ctx);
+    await (game as unknown as { initGame: () => Promise<void> }).initGame();
+
+    const state = must(
+      await getProjectedCurrentStateRaw(
+        ctx.storage as unknown as DurableObjectStorage,
+        asGameId('HIDEB-m1'),
+      ),
+    );
+    const p0Ship = must(state.ships.find((ship) => ship.owner === 0));
+    p0Ship.identity = { hasFugitives: true, revealed: false };
+    state.activePlayer = 1;
+    state.phase = 'astrogation';
+    await ctx.storage.put('currentState', state);
+    (
+      game as unknown as {
+        currentStateCache: { gameId: string; state: GameState } | null;
+      }
+    ).currentStateCache = null;
+
+    await (game as unknown as { runBotTurn: () => Promise<void> }).runBotTurn();
+
+    expect(buildBotActionSpy).toHaveBeenCalledTimes(1);
+    const seenState = buildBotActionSpy.mock.calls[0]?.[0] as GameState;
+    expect(
+      seenState.ships.find((ship) => ship.id === p0Ship.id)?.identity,
+    ).toBeUndefined();
+
+    // Authoritative state still preserves the unrevealed fugitive identity.
+    const nextState = must(
+      await (
+        game as unknown as {
+          getCurrentGameState: () => Promise<GameState | null>;
+        }
+      ).getCurrentGameState(),
+    );
+    expect(
+      nextState.ships.find((ship) => ship.id === p0Ship.id)?.identity,
+    ).toEqual({ hasFugitives: true, revealed: false });
   });
 });

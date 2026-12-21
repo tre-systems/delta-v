@@ -166,6 +166,91 @@ describe('bindGameClientBrowserEvents', () => {
     expect(onTooltipLeave).not.toHaveBeenCalled();
   });
 
+  it('bails out of gameplay shortcuts when modals, editable targets, or focused buttons are active', () => {
+    document.body.innerHTML = `
+      <canvas id="gameCanvas" tabindex="-1"></canvas>
+      <button id="helpCloseBtn"></button>
+      <button id="helpBtn"></button>
+      <button id="soundBtn"></button>
+      <div id="scenarioBriefing" hidden></div>
+      <textarea id="notesInput"></textarea>
+      <select id="modeSelect"><option>A</option></select>
+      <div id="editableBox" contenteditable="true"></div>
+      <button id="actionBtn">Action</button>
+      <a id="navLink" href="/matches">Matches</a>
+    `;
+    const getKeyboardAction = vi.fn(() => createKeyboardAction());
+    const onKeyboardAction = vi.fn();
+
+    const dispose = bindGameClientBrowserEvents({
+      canvas: document.getElementById('gameCanvas') as HTMLCanvasElement,
+      helpCloseBtn: document.getElementById('helpCloseBtn') as HTMLElement,
+      helpBtn: document.getElementById('helpBtn') as HTMLElement,
+      soundBtn: document.getElementById('soundBtn') as HTMLElement,
+      getKeyboardAction,
+      onKeyboardAction,
+      onToggleHelp: vi.fn(),
+      onToggleSound: vi.fn(),
+      onTooltipMove: vi.fn(),
+      onTooltipLeave: vi.fn(),
+      onOffline: vi.fn(),
+      onOnline: vi.fn(),
+    });
+
+    // Visible modal overlay blocks gameplay shortcuts
+    const briefing = document.getElementById('scenarioBriefing') as HTMLElement;
+    briefing.removeAttribute('hidden');
+    document.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }),
+    );
+    expect(getKeyboardAction).not.toHaveBeenCalled();
+    briefing.setAttribute('hidden', '');
+
+    // Editable targets block gameplay shortcuts
+    for (const id of ['notesInput', 'modeSelect', 'editableBox']) {
+      (document.getElementById(id) as HTMLElement).dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }),
+      );
+    }
+    expect(getKeyboardAction).not.toHaveBeenCalled();
+
+    // Focused button / link prevents Enter and Space interception
+    const actionBtn = document.getElementById('actionBtn') as HTMLButtonElement;
+    actionBtn.focus();
+    actionBtn.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }),
+    );
+    actionBtn.dispatchEvent(
+      new KeyboardEvent('keydown', { key: ' ', bubbles: true }),
+    );
+    // Tab while focus is inside UI chrome is not intercepted
+    actionBtn.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'Tab', bubbles: true }),
+    );
+    expect(getKeyboardAction).not.toHaveBeenCalled();
+
+    const navLink = document.getElementById('navLink') as HTMLAnchorElement;
+    navLink.focus();
+    navLink.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }),
+    );
+    expect(getKeyboardAction).not.toHaveBeenCalled();
+
+    // Focusing canvas restores Enter and Tab gameplay shortcuts
+    const canvas = document.getElementById('gameCanvas') as HTMLCanvasElement;
+    canvas.focus();
+    canvas.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'Tab', bubbles: true }),
+    );
+    canvas.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }),
+    );
+    expect(getKeyboardAction).toHaveBeenCalledTimes(2);
+    expect(onKeyboardAction).toHaveBeenCalledTimes(2);
+
+    dispose();
+  });
+
   it('routes standard gamepad buttons through the existing action path', () => {
     const onKeyboardAction = vi.fn();
     const animationFrames: FrameRequestCallback[] = [];

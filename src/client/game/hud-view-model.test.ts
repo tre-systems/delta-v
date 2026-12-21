@@ -201,7 +201,7 @@ describe('game-client-hud-view-model combat guidance', () => {
     const hud = deriveHudViewModel(state, 0, planning, map);
 
     expect(hud.combatTargetLabel).toBe(
-      'Target: Corvette · 2:1 · range −5 · speed −0 · No damage possible',
+      'Target: Corvette · 2:1 · range −5 · speed −0 · No damage possible · Counter-fire',
     );
     expect(hud.combatAttackImpossible).toBe(true);
   });

@@ -72,6 +72,48 @@ describe('InputHandler', () => {
     });
   });
 
+  it('ignores non-primary mouse buttons on canvas click and drag', () => {
+    const camera = createCamera();
+    const onInput = vi.fn();
+
+    createInputHandler(canvas, camera, onInput);
+
+    canvas.dispatchEvent(
+      new MouseEvent('mousedown', {
+        bubbles: true,
+        button: 2,
+        clientX: 0,
+        clientY: 0,
+      }),
+    );
+    window.dispatchEvent(
+      new MouseEvent('mouseup', {
+        bubbles: true,
+        button: 2,
+        clientX: 0,
+        clientY: 0,
+      }),
+    );
+    canvas.dispatchEvent(
+      new MouseEvent('mousedown', {
+        bubbles: true,
+        button: 1,
+        clientX: 10,
+        clientY: 10,
+      }),
+    );
+    window.dispatchEvent(
+      new MouseEvent('mouseup', {
+        bubbles: true,
+        button: 1,
+        clientX: 10,
+        clientY: 10,
+      }),
+    );
+
+    expect(onInput).not.toHaveBeenCalled();
+  });
+
   it('ignores global mouseup events when no pointer is active', () => {
     const camera = createCamera();
     const onInput = vi.fn();

@@ -96,15 +96,21 @@ const getShipDetailRows = (
     tone: null,
   };
 
+  const hullRow: ShipDetailRowView =
+    ship.damage.disabledTurns > 0
+      ? {
+          label: 'Hull',
+          value: `Disabled ${ship.damage.disabledTurns}/6T`,
+          tone: ship.damage.disabledTurns >= 4 ? 'danger' : 'warning',
+        }
+      : {
+          label: 'Hull',
+          value: 'Intact (0/6)',
+          tone: 'success',
+        };
+
   const exceptionalRows = (
     [
-      ship.damage.disabledTurns > 0
-        ? {
-            label: 'Disabled',
-            value: `${ship.damage.disabledTurns} turns`,
-            tone: 'warning' as const,
-          }
-        : null,
       ship.control === 'captured'
         ? {
             label: 'Status',
@@ -124,7 +130,7 @@ const getShipDetailRows = (
 
   if (compact) {
     const speed = hexVecLength(ship.velocity);
-    const rows: ShipDetailRowView[] = [combatRow];
+    const rows: ShipDetailRowView[] = [combatRow, hullRow];
     if (speed > 0) {
       rows.push(velocityRow);
     }
@@ -134,6 +140,7 @@ const getShipDetailRows = (
 
   return [
     combatRow,
+    hullRow,
     stats.cargo > 0
       ? {
           label: 'Cargo',

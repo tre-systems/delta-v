@@ -155,18 +155,19 @@ const hexLineDrawWithNudge = (
   const ac = axialToCube(a);
   const bc = axialToCube(b);
 
-  // Epsilon nudge to avoid landing exactly on hex
-  // boundaries
+  // Asymmetric cube nudge (+eps, +2*eps, -3*eps) summing to 0 so all three
+  // hexside-graze directions — including (1, 1, -2) — separate into distinct
+  // hexes under opposite nudge signs.
   const aNudged: CubeCoord = {
     q: ac.q + eps,
-    r: ac.r + eps,
-    s: ac.s - 2 * eps,
+    r: ac.r + 2 * eps,
+    s: ac.s - 3 * eps,
   };
 
   const bNudged: CubeCoord = {
     q: bc.q + eps,
-    r: bc.r + eps,
-    s: bc.s - 2 * eps,
+    r: bc.r + 2 * eps,
+    s: bc.s - 3 * eps,
   };
 
   return Array.from({ length: n + 1 }, (_, i) => {

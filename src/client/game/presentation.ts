@@ -281,8 +281,8 @@ export const presentMovementResult = (
   events: MovementResult['events'],
   onComplete: () => void,
 ) => {
-  deps.applyGameState(state);
   deps.setState('playing_movementAnim');
+  deps.applyGameState(state);
 
   const hasMovement = movements.length > 0 || ordnanceMovements.length > 0;
   const hasPoweredMovement =

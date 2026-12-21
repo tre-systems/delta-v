@@ -100,12 +100,12 @@ test.describe('accessibility smoke checks', () => {
     await waitForDisplay(page, '[data-testid="scenarioSelect"]', 'flex');
   });
 
-  test('help overlay moves focus to close and restores focus on close', async ({
+  test('help overlay moves focus to title at top and restores focus on close', async ({
     page,
   }) => {
     await launchSinglePlayerScenario(page, 'biplanetary');
     await openHelpOverlay(page);
-    await expect.poll(async () => activeElementId(page)).toBe('helpCloseBtn');
+    await expect.poll(async () => activeElementId(page)).toBe('helpTitle');
 
     await page.click('[data-testid="helpCloseBtn"]');
     await waitForDisplay(page, '[data-testid="helpOverlay"]', 'none');

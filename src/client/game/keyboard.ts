@@ -35,6 +35,7 @@ export interface KeyboardShortcutContext {
 export interface KeyboardShortcutInput {
   key: string;
   shiftKey: boolean;
+  code?: string;
 }
 
 export type KeyboardAction =
@@ -94,6 +95,24 @@ const createNoopAction = (): KeyboardAction => {
 };
 
 const OVERLOAD_DIRECTION_KEYS = ['!', '@', '#', '$', '%', '^'] as const;
+
+const resolveOverloadKeyDirection = (
+  input: KeyboardShortcutInput,
+): number | null => {
+  if (input.shiftKey && input.code?.startsWith('Digit')) {
+    const digit = Number.parseInt(input.code.slice(5), 10);
+    if (digit >= 1 && digit <= 6) {
+      return digit - 1;
+    }
+  }
+  if (input.shiftKey && input.key >= '1' && input.key <= '6') {
+    return Number.parseInt(input.key, 10) - 1;
+  }
+  const symbolIndex = OVERLOAD_DIRECTION_KEYS.indexOf(
+    input.key as (typeof OVERLOAD_DIRECTION_KEYS)[number],
+  );
+  return symbolIndex >= 0 ? symbolIndex : null;
+};
 
 export const deriveKeyboardAction = (
   context: KeyboardShortcutContext,
@@ -174,20 +193,6 @@ export const deriveKeyboardAction = (
     }
   }
 
-  if (
-    (input.key === '-' || input.key === '_') &&
-    context.state === 'playing_combat'
-  ) {
-    return { kind: 'adjustCombatStrength', preventDefault: true, delta: -1 };
-  }
-
-  if (
-    (input.key === '=' || input.key === '+') &&
-    context.state === 'playing_combat'
-  ) {
-    return { kind: 'adjustCombatStrength', preventDefault: true, delta: 1 };
-  }
-
   const lowerKey = input.key.toLowerCase();
 
   if (lowerKey === 'n' && context.state === 'playing_ordnance') {
@@ -215,24 +220,54 @@ export const deriveKeyboardAction = (
   }
 
   if (
-    OVERLOAD_DIRECTION_KEYS.includes(
-      input.key as (typeof OVERLOAD_DIRECTION_KEYS)[number],
-    ) &&
+    !input.shiftKey &&
+    input.key >= '1' &&
+    input.key <= '6' &&
+    context.state === 'playing_ordnance' &&
+    context.hasSelectedShip
+  ) {
+    const direction = Number.parseInt(input.key, 10) - 1;
+    if (context.torpedoAccelDirection !== direction) {
+      return {
+        kind: 'setTorpedoAccel',
+        preventDefault: false,
+        direction,
+        steps: 1,
+      };
+    }
+    if (context.torpedoAccelSteps === 1) {
+      return {
+        kind: 'setTorpedoAccel',
+        preventDefault: false,
+        direction,
+        steps: 2,
+      };
+    }
+    return {
+      kind: 'setTorpedoAccel',
+      preventDefault: false,
+      direction: null,
+      steps: null,
+    };
+  }
+
+  const overloadDirection = resolveOverloadKeyDirection(input);
+
+  if (
+    overloadDirection !== null &&
     context.state === 'playing_astrogation' &&
     context.selectedShipId &&
     context.selectedShipCanOverload &&
     context.selectedShipBurnDirection !== null
   ) {
-    const direction = OVERLOAD_DIRECTION_KEYS.indexOf(
-      input.key as (typeof OVERLOAD_DIRECTION_KEYS)[number],
-    );
-
     return {
       kind: 'setOverloadDirection',
       preventDefault: false,
       shipId: context.selectedShipId,
       direction:
-        context.selectedShipOverloadDirection === direction ? null : direction,
+        context.selectedShipOverloadDirection === overloadDirection
+          ? null
+          : overloadDirection,
     };
   }
 
@@ -251,6 +286,7 @@ export const deriveKeyboardAction = (
   }
 
   if (
+    !input.shiftKey &&
     input.key >= '1' &&
     input.key <= '6' &&
     context.state === 'playing_astrogation'
@@ -266,11 +302,11 @@ export const deriveKeyboardAction = (
     return { kind: 'clearSelectedBurn', preventDefault: false };
   }
 
-  if (lowerKey === 's' && context.state === 'playing_astrogation') {
+  if (lowerKey === 'x' && context.state === 'playing_astrogation') {
     return { kind: 'skipShipBurn', preventDefault: true };
   }
 
-  if (lowerKey === 's' && context.state === 'playing_ordnance') {
+  if (lowerKey === 'x' && context.state === 'playing_ordnance') {
     return { kind: 'skipOrdnanceShip', preventDefault: true };
   }
 

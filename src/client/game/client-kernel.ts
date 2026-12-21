@@ -20,7 +20,9 @@ import { createHudController } from './hud-controller';
 import type { LocalGameFlowDeps } from './local-game-flow';
 import {
   attachLocalGameSessionPersistence,
+  deleteStoredLocalGameSession,
   loadStoredLocalGameSession,
+  recordCompletedMatch,
 } from './local-session-store';
 import { renderTransferPanel } from './logistics-ui';
 import { createMainInteractionController } from './main-interactions';
@@ -216,6 +218,10 @@ export const createGameClient = () => {
     ratingDelta?: number,
   ) => {
     const onboardingEntry = ctx.onboardingEntry;
+    const trainingComplete = won && onboardingEntry === 'training';
+    if (ctx.playerId >= 0) {
+      recordCompletedMatch(localStorage);
+    }
     track('game_over', {
       won,
       reason,
@@ -225,9 +231,9 @@ export const createGameClient = () => {
       ...(onboardingEntry ? { entry: onboardingEntry } : {}),
     });
     presentGameOver(presentationDeps, won, reason, ratingDelta, {
-      trainingComplete: onboardingEntry === 'training',
+      trainingComplete,
     });
-    if (onboardingEntry === 'training') {
+    if (trainingComplete) {
       ctx.onboardingEntry = 'post_training';
     }
   };
@@ -354,6 +360,24 @@ export const createGameClient = () => {
   const networkDeps: MainNetworkDeps = sessionShell.networkDeps;
   const exitToMenu = sessionShell.exitToMenu;
 
+  const resumeLocalGame = (): boolean => {
+    const snapshot = loadStoredLocalGameSession(localStorage);
+
+    if (!snapshot) {
+      ui.refreshMenuState();
+      return false;
+    }
+
+    resumeLocalGameFromMain(networkDeps, snapshot);
+    interactions.showToast(TOAST.session.localGameRestored, 'info');
+    return true;
+  };
+
+  const discardLocalGame = (): void => {
+    deleteStoredLocalGameSession(localStorage);
+    ui.refreshMenuState();
+  };
+
   const interactions = createMainInteractionController({
     canvas,
     map,
@@ -371,21 +395,14 @@ export const createGameClient = () => {
     },
     resetTutorial: () => tutorial.reset(),
     onTutorialGameplayAction: (action) => tutorial.onGameplayAction(action),
-    exitToMenu,
+    resumeLocalGame,
+    discardLocalGame,
+    exitToMenu: () => {
+      exitToMenu();
+      ui.refreshMenuState();
+    },
     trackEvent: (event, props) => track(event, props),
   });
-
-  const resumeLocalGame = (): boolean => {
-    const snapshot = loadStoredLocalGameSession(localStorage);
-
-    if (!snapshot) {
-      return false;
-    }
-
-    resumeLocalGameFromMain(networkDeps, snapshot);
-    interactions.showToast(TOAST.session.localGameRestored, 'info');
-    return true;
-  };
 
   const input = createInputHandler(canvas, renderer.camera, (event) =>
     interactions.handleInput(event),
@@ -403,7 +420,10 @@ export const createGameClient = () => {
     updateTooltip: (x, y) => hud.updateTooltip(x, y),
     onUpdateSoundButton: () => hud.updateSoundButton(),
     resumeLocalGame,
-    setMenuState: () => setState('menu'),
+    setMenuState: () => {
+      setState('menu');
+      ui.refreshMenuState();
+    },
   });
 
   return {
@@ -416,6 +436,7 @@ export const createGameClient = () => {
       turnTimer.stop();
       disposeBrowserEvents();
       input.dispose();
+      renderer.stop();
       ui.dispose();
       tutorial.dispose();
       connectivity.dispose();

@@ -20,7 +20,7 @@ import type {
   SolarSystemMap,
 } from '../../shared/types/domain';
 import type { C2S } from '../../shared/types/protocol';
-import { scheduleArchiveCompletedMatch } from './match-archive';
+import { archiveCompletedMatch } from './match-archive';
 import {
   type PublishStateChangeOptions,
   resolveCombatBroadcast,
@@ -374,17 +374,16 @@ export const runGameDoAlarm = async (deps: GameDoAlarmDeps): Promise<void> => {
               scenario: gameState.scenario,
             });
           }
-          const code = await deps.getGameCode();
-          scheduleArchiveCompletedMatch(
-            {
-              storage: deps.storage,
-              r2: deps.env.MATCH_ARCHIVE,
-              db: deps.env.DB,
-              waitUntil: deps.waitUntil,
-            },
-            gameState,
-            code,
-          );
+          if (deps.env.MATCH_ARCHIVE) {
+            const code = await deps.getGameCode();
+            await archiveCompletedMatch(
+              deps.storage,
+              deps.env.MATCH_ARCHIVE,
+              deps.env.DB,
+              gameState,
+              code,
+            );
+          }
         }
         for (const ws of deps.getWebSockets()) {
           try {

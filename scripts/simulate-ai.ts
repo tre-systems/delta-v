@@ -335,20 +335,12 @@ const OBJECTIVE_WARNING_POLICIES: Record<string, ObjectiveWarningPolicy> = {
   },
 };
 
-// Symmetric scenarios where the starting player should be randomized to cancel
-// first-mover advantage in aggregate scorecards.
-const RANDOMIZE_START_SCENARIOS: ReadonlySet<string> = new Set([
-  'biplanetary',
-  'interplanetaryWar',
-  'fleetAction',
-]);
+// Scenarios now declare `randomizeStartingPlayer` or fixed `startingPlayer`
+// directly in `SCENARIOS`; the simulator honors live `createGame` rules
+// without overriding start order or swapping sides.
+const RANDOMIZE_START_SCENARIOS: ReadonlySet<string> = new Set();
 
-// Symmetric scenarios with fixed player definitions but randomized live seat
-// assignment. Swap the scenario sides in the simulator so scorecards measure
-// player fairness rather than one named faction's deterministic route.
-const RANDOMIZE_PLAYER_ORDER_SCENARIOS: ReadonlySet<string> = new Set([
-  'biplanetary',
-]);
+const RANDOMIZE_PLAYER_ORDER_SCENARIOS: ReadonlySet<string> = new Set();
 
 const maybeSwapScenarioPlayers = (
   scenario: ScenarioDefinition,

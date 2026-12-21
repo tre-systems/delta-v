@@ -142,5 +142,43 @@ describe('derivePhaseTransition', () => {
       beginCombatPhase: false,
       runLocalAI: false,
     });
+
+    const spectatorTurn = createState({
+      phase: 'astrogation',
+      activePlayer: 0,
+      turnNumber: 3,
+    });
+    expect(derivePhaseTransition(spectatorTurn, -1, 2, false)).toMatchObject({
+      turnLogNumber: 3,
+      turnLogPlayerLabel: 'Player 1',
+    });
+
+    const spectatorSecondSeat = createState({
+      phase: 'astrogation',
+      activePlayer: 1,
+      turnNumber: 3,
+    });
+    expect(
+      derivePhaseTransition(spectatorSecondSeat, -1, 3, false, 0),
+    ).toMatchObject({
+      turnLogNumber: 3,
+      turnLogPlayerLabel: 'Player 2',
+    });
+  });
+
+  it('logs a new turn header when activePlayer switches within the same turn number', () => {
+    const secondPlayerTurn = createState({
+      phase: 'astrogation',
+      activePlayer: 1,
+      turnNumber: 2,
+    });
+
+    expect(
+      derivePhaseTransition(secondPlayerTurn, 1, 2, true, 0),
+    ).toMatchObject({
+      nextState: 'playing_astrogation',
+      turnLogNumber: 2,
+      turnLogPlayerLabel: 'You',
+    });
   });
 });

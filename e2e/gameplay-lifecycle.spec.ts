@@ -52,24 +52,37 @@ test.describe('gameplay lifecycle', () => {
         session.host.locator('[data-testid="objective"]'),
       ).toContainText('Land on');
 
-      // In a single-ship scenario, confirm is immediately available
-      // (no multi-ship skip workflow required)
+      // biplanetary randomizes starting player; identify who acts first.
+      const hostPhase = await session.host
+        .locator('[data-testid="phaseInfo"]')
+        .textContent();
+      const [firstPlayer, secondPlayer] = hostPhase?.includes('ASTROGATION')
+        ? [session.host, session.guest]
+        : [session.guest, session.host];
+
+      // In a single-ship scenario, confirm is immediately available for the
+      // active player and hidden for the waiting player.
       await expect(
-        session.host.locator('[data-testid="confirmBtn"]'),
+        firstPlayer.locator('[data-testid="confirmBtn"]'),
       ).toBeVisible();
+      await expect(firstPlayer.locator('[data-testid="fireBtn"]')).toBeHidden();
       await expect(
-        session.host.locator('[data-testid="fireBtn"]'),
+        secondPlayer.locator('[data-testid="confirmBtn"]'),
       ).toBeHidden();
 
-      // Both players confirm their astrogation turn (no burns = drift)
-      await session.host.locator('[data-testid="confirmBtn"]').click();
+      // First player confirms astrogation (no burns = stay landed)
+      await firstPlayer.locator('[data-testid="confirmBtn"]').click();
       await expect(
-        session.host.locator('[data-testid="confirmBtn"]'),
+        firstPlayer.locator('[data-testid="confirmBtn"]'),
       ).toBeHidden();
 
-      await session.guest.locator('[data-testid="confirmBtn"]').click();
+      // Second player receives their turn and confirms astrogation
       await expect(
-        session.guest.locator('[data-testid="confirmBtn"]'),
+        secondPlayer.locator('[data-testid="confirmBtn"]'),
+      ).toBeVisible();
+      await secondPlayer.locator('[data-testid="confirmBtn"]').click();
+      await expect(
+        secondPlayer.locator('[data-testid="confirmBtn"]'),
       ).toBeHidden();
 
       // 2. Movement Animation

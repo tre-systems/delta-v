@@ -253,6 +253,7 @@ export const createRenderer = (
         now,
         width: w,
         height: h,
+        dpr: window.devicePixelRatio || 1,
         camera,
         map,
         gameState,
@@ -433,7 +434,11 @@ export const createRenderer = (
     }
   };
 
+  let rafId: number | null = null;
+  let running = false;
+
   const loop = (now: number): void => {
+    if (!running) return;
     const dt = Math.min((now - lastTime) / 1000, 0.1);
     lastTime = now;
     const cw = Math.round(canvas.clientWidth);
@@ -450,7 +455,7 @@ export const createRenderer = (
     camera.update(dt, cw, ch);
     renderFrame(now, cw, ch);
     movementAnimation.completeIfElapsed(now);
-    requestAnimationFrame(loop);
+    rafId = requestAnimationFrame(loop);
   };
 
   return {
@@ -595,14 +600,21 @@ export const createRenderer = (
     },
 
     start: () => {
+      if (running) return;
+      running = true;
       resize();
       window.addEventListener('resize', resize);
       window.visualViewport?.addEventListener('resize', resize);
       lastTime = performance.now();
-      requestAnimationFrame(loop);
+      rafId = requestAnimationFrame(loop);
     },
 
     stop: () => {
+      running = false;
+      if (rafId !== null) {
+        cancelAnimationFrame(rafId);
+        rafId = null;
+      }
       document.removeEventListener('visibilitychange', onVisibilityChange);
       window.removeEventListener('resize', resize);
       window.visualViewport?.removeEventListener('resize', resize);

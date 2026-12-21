@@ -123,6 +123,7 @@ describe('ui ship list helpers', () => {
 
     expect(view[0].detailRows).toEqual([
       { label: 'Combat', value: '2 ★', tone: null },
+      { label: 'Hull', value: 'Intact (0/6)', tone: 'success' },
       { label: 'Cargo', value: '35/50', tone: null },
       { label: 'Velocity', value: '2', tone: null },
       { label: 'Status', value: 'Landed', tone: 'success' },
@@ -149,6 +150,7 @@ describe('ui ship list helpers', () => {
 
     expect(view[0].detailRows).toEqual([
       { label: 'Combat', value: '2', tone: null },
+      { label: 'Hull', value: 'Intact (0/6)', tone: 'success' },
       { label: 'Status', value: 'Landed', tone: 'success' },
     ]);
   });
@@ -169,6 +171,7 @@ describe('ui ship list helpers', () => {
 
     expect(view[0].detailRows).toEqual([
       { label: 'Combat', value: '2', tone: null },
+      { label: 'Hull', value: 'Intact (0/6)', tone: 'success' },
       { label: 'Velocity', value: '1', tone: null },
     ]);
   });
@@ -208,9 +211,9 @@ describe('ui ship list helpers', () => {
 
     expect(view[0].detailRows).toEqual([
       { label: 'Combat', value: '1 (def)', tone: null },
+      { label: 'Hull', value: 'Disabled 3/6T', tone: 'warning' },
       { label: 'Cargo', value: '50/50', tone: null },
       { label: 'Velocity', value: 'Stationary', tone: null },
-      { label: 'Disabled', value: '3 turns', tone: 'warning' },
       { label: 'Status', value: 'Captured', tone: 'danger' },
     ]);
   });

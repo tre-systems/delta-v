@@ -431,4 +431,42 @@ describe('replay-controller', () => {
       source: 'postgame',
     });
   });
+
+  it('exposes Back to Summary on post-game replays without tearing down the match session', async () => {
+    const applyGameState = vi.fn();
+    const exitArchivedReplayToMenu = vi.fn();
+    const timeline = createTimeline(asGameId('ABCDE-m1'));
+    const endState = { ...createState(asGameId('ABCDE-m1')), turnNumber: 9 };
+
+    const controller = createReplayController({
+      getClientContext: () => ({
+        state: 'gameOver',
+        isLocalGame: false,
+        gameCode: 'ABCDE',
+        gameState: endState,
+      }),
+      fetchReplay: async () => timeline,
+      showToast: () => {},
+      logText: () => {},
+      trackEvent: vi.fn(),
+      clearTrails: () => {},
+      applyGameState,
+      frameOnActivePlayer: () => {},
+      presentReplayEntry: (_entry, _previousState, done) => done(),
+      exitArchivedReplayToMenu,
+    });
+
+    controller.onGameOverShown();
+    await controller.toggleReplay();
+    expect(controller.controlsSignal.value.active).toBe(true);
+    expect(controller.controlsSignal.value.canReturnToSummary).toBe(true);
+
+    applyGameState.mockClear();
+    controller.returnToSummary();
+
+    expect(controller.controlsSignal.value.active).toBe(false);
+    expect(controller.controlsSignal.value.canReturnToSummary).toBe(false);
+    expect(exitArchivedReplayToMenu).not.toHaveBeenCalled();
+    expect(applyGameState).toHaveBeenCalledWith(endState);
+  });
 });

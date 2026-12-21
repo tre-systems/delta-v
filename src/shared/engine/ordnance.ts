@@ -35,6 +35,7 @@ import {
 } from '../types';
 import { type EngineEvent, shipDestroyedEvent } from './engine-events';
 import {
+  canOperateOrdnanceWhileDisabled,
   engineError,
   engineFailure,
   getAllowedOrdnanceTypes,
@@ -114,6 +115,13 @@ export const validateBaseEmplacement = (
     );
   }
 
+  if (ship.control === 'surrendered') {
+    return engineError(
+      ErrorCode.NOT_ALLOWED,
+      'Surrendered ships cannot emplace orbital bases',
+    );
+  }
+
   if (ship.resuppliedThisTurn) {
     return engineError(
       ErrorCode.NOT_ALLOWED,
@@ -166,9 +174,9 @@ export const shouldEnterOrdnancePhase = (
     (s) =>
       s.owner === state.activePlayer &&
       s.lifecycle === 'active' &&
-      s.damage.disabledTurns === 0 &&
+      (s.damage.disabledTurns === 0 || canOperateOrdnanceWhileDisabled(s)) &&
       !s.resuppliedThisTurn &&
-      s.control !== 'captured' &&
+      s.control === 'own' &&
       hasValidOrdnanceLaunch(state, s, allowedOrdnanceTypes, map),
   );
 };
@@ -533,73 +541,147 @@ const shipOccupiesHexForOrdnance = (
     : pathOccupiesHexAfterMovement(path, hex);
 };
 
-const checkOrdnanceDetonation = (
+const devastateNukeHex = (
+  ord: Ordnance,
+  hex: { q: number; r: number },
+  state: GameState,
+  shipPathsById: ReadonlyMap<string, { q: number; r: number }[]>,
+  events: MovementEvent[],
+  map: SolarSystemMap,
+  engineEvents?: EngineEvent[],
+  options?: {
+    sourceShipProtectedThisTurn?: boolean;
+    includeMovingEntryShips?: boolean;
+  },
+): void => {
+  const key = hexKey(hex);
+  const mapHex = map.hexes.get(key);
+
+  if (isAsteroidHex(state, map, hex)) {
+    pushDestroyedAsteroid(state, hex, engineEvents);
+  }
+
+  if (mapHex?.base && !state.destroyedBases.includes(key)) {
+    pushDestroyedBase(state, hex, engineEvents);
+  }
+
+  const affectedShips = state.ships.filter((ship) => {
+    if (ship.lifecycle === 'destroyed') return false;
+    if (options?.sourceShipProtectedThisTurn && ship.id === ord.sourceShipId) {
+      return false;
+    }
+    if (hexEqual(ship.position, hex)) {
+      return true;
+    }
+    if (options?.includeMovingEntryShips) {
+      return shipOccupiesHexForOrdnance(ship, hex, shipPathsById, true);
+    }
+    return shipOccupiesHexForOrdnance(ship, hex, shipPathsById, false);
+  });
+
+  for (const ship of affectedShips) {
+    const result = { type: 'eliminated' as const, disabledTurns: 0 };
+
+    events.push({
+      type: 'nukeDetonation',
+      shipId: ship.id,
+      hex,
+      dieRoll: 0,
+      damageType: result.type,
+      disabledTurns: 0,
+      ordnanceId: ord.id,
+    });
+
+    engineEvents?.push({
+      type: 'ordnanceDetonated',
+      ordnanceId: ord.id,
+      ordnanceType: 'nuke',
+      hex,
+      targetShipId: ship.id,
+      roll: 0,
+      damageType: result.type,
+      disabledTurns: 0,
+    });
+
+    applyDamage(ship, result, 'nuke', ord.id);
+
+    if (ship.lifecycle === 'destroyed') {
+      engineEvents?.push(shipDestroyedEvent(ship, 'nuke'));
+    }
+  }
+
+  for (const other of state.ordnance) {
+    if (
+      other.id !== ord.id &&
+      other.lifecycle !== 'destroyed' &&
+      hexEqual(other.position, hex)
+    ) {
+      other.lifecycle = 'destroyed';
+      pushDestroyedOrdnance(other.id, 'nuke', engineEvents);
+    }
+  }
+
+  if (!hasOrdnanceDetonationEvent(ord.id, engineEvents)) {
+    engineEvents?.push({
+      type: 'ordnanceDetonated',
+      ordnanceId: ord.id,
+      ordnanceType: 'nuke',
+      hex,
+      roll: 0,
+      damageType: 'none',
+      disabledTurns: 0,
+    });
+  }
+
+  pushDestroyedOrdnance(ord.id, 'nuke', engineEvents);
+};
+
+const resolveOrdnancePathDetonation = (
   ord: Ordnance,
   state: GameState,
   shipPathsById: ReadonlyMap<string, { q: number; r: number }[]>,
-  path: { q: number; r: number }[],
+  finalPath: { q: number; r: number }[],
   events: MovementEvent[],
   map: SolarSystemMap,
   rng: () => number,
   engineEvents?: EngineEvent[],
 ): { q: number; r: number } | null => {
-  for (let i = 0; i < path.length; i++) {
-    const pathHex = path[i];
+  const start = finalPath[0];
+  const end = finalPath[finalPath.length - 1];
+  const definiteKeys = new Set(
+    analyzeHexLine(start, end).definite.map((coord) => hexKey(coord)),
+  );
+  const sourceShipProtectedThisTurn =
+    ord.sourceShipId !== null && ord.turnsRemaining === ORDNANCE_LIFETIME - 1;
+
+  for (let i = 0; i < finalPath.length; i++) {
+    const pathHex = finalPath[i];
     const isStartHex = i === 0;
-    const sourceShipProtectedThisTurn =
-      ord.sourceShipId !== null && ord.turnsRemaining === ORDNANCE_LIFETIME - 1;
+    const isDestination = i === finalPath.length - 1;
     const key = hexKey(pathHex);
     const mapHex = map.hexes.get(key);
-    let forcedDetonationHex: { q: number; r: number } | null = null;
 
-    if (isAsteroidHex(state, map, pathHex)) {
-      if (ord.type === 'nuke') {
-        pushDestroyedAsteroid(state, pathHex, engineEvents);
-        engineEvents?.push({
-          type: 'ordnanceDetonated',
-          ordnanceId: ord.id,
-          ordnanceType: ord.type,
-          hex: pathHex,
-          roll: 0,
-          damageType: 'none',
-          disabledTurns: 0,
-        });
-        pushDestroyedOrdnance(ord.id, ord.type, engineEvents);
-        forcedDetonationHex = pathHex;
-      } else {
-        pushDestroyedOrdnance(ord.id, 'asteroidCollision', engineEvents);
-        return pathHex;
+    // 1. Check ships and other ordnance before static terrain/bases/bodies so
+    // ships orbiting a planet (on a gravity-ring base hex) or flying in front
+    // of a planet are hit properly.
+    const contactedShips = state.ships.filter((ship) => {
+      if (ship.lifecycle === 'destroyed') return false;
+      if (sourceShipProtectedThisTurn && ship.id === ord.sourceShipId) {
+        return false;
       }
-    }
-
-    if (mapHex?.base && !state.destroyedBases.includes(key)) {
-      if (ord.type === 'nuke') {
-        pushDestroyedBase(state, pathHex, engineEvents);
-        engineEvents?.push({
-          type: 'ordnanceDetonated',
-          ordnanceId: ord.id,
-          ordnanceType: ord.type,
-          hex: pathHex,
-          roll: 0,
-          damageType: 'none',
-          disabledTurns: 0,
-        });
-        pushDestroyedOrdnance(ord.id, ord.type, engineEvents);
-        forcedDetonationHex = pathHex;
-      } else {
-        pushDestroyedOrdnance(ord.id, 'baseCollision', engineEvents);
-        return pathHex;
+      if (ship.lifecycle === 'landed' && ord.type !== 'nuke') {
+        return false;
       }
-    }
-
-    const contactedShips = state.ships.filter(
-      (ship) =>
-        ship.lifecycle !== 'destroyed' &&
-        !(sourceShipProtectedThisTurn && ship.id === ord.sourceShipId) &&
-        (!isStartHex || ship.owner !== ord.owner) &&
-        shipOccupiesHexForOrdnance(ship, pathHex, shipPathsById, false) &&
-        (ship.lifecycle !== 'landed' || ord.type === 'nuke'),
-    );
+      if (isStartHex && ship.owner === ord.owner) {
+        // Stationary friendly ordnance (velocity 0) still detonates if a
+        // friendly ship enters its hex this turn.
+        return (
+          finalPath.length === 1 &&
+          shipOccupiesHexForOrdnance(ship, pathHex, shipPathsById, true)
+        );
+      }
+      return shipOccupiesHexForOrdnance(ship, pathHex, shipPathsById, false);
+    });
 
     const contactedOrdnance = state.ordnance.filter(
       (other) =>
@@ -609,19 +691,102 @@ const checkOrdnanceDetonation = (
         hexEqual(other.position, pathHex),
     );
 
+    if (contactedShips.length > 0 || contactedOrdnance.length > 0) {
+      if (ord.type === 'nuke') {
+        devastateNukeHex(
+          ord,
+          pathHex,
+          state,
+          shipPathsById,
+          events,
+          map,
+          engineEvents,
+          { sourceShipProtectedThisTurn },
+        );
+        return pathHex;
+      }
+
+      if (
+        resolveOrdnanceContactAtHex(
+          ord,
+          contactedShips,
+          contactedOrdnance,
+          pathHex,
+          events,
+          rng,
+          engineEvents,
+        )
+      ) {
+        return pathHex;
+      }
+    }
+
+    // 2. Skip static terrain/base/body collisions at i === 0 so launching from
+    // an orbital base / gravity hex or asteroid hex does not self-destruct or
+    // nuke your own base.
+    if (isStartHex) {
+      continue;
+    }
+
+    // 3. Body collision (unbiased definite hexes + destination check).
+    if (mapHex?.body && (definiteKeys.has(key) || isDestination)) {
+      if (ord.type === 'nuke') {
+        const entryHex = finalPath[i - 1];
+        devastateNukeHex(
+          ord,
+          entryHex,
+          state,
+          shipPathsById,
+          events,
+          map,
+          engineEvents,
+          { sourceShipProtectedThisTurn },
+        );
+        return entryHex;
+      }
+
+      pushDestroyedOrdnance(ord.id, 'bodyCollision', engineEvents);
+      return pathHex;
+    }
+
+    // 4. Asteroid collision.
+    if (isAsteroidHex(state, map, pathHex)) {
+      if (ord.type === 'nuke') {
+        devastateNukeHex(
+          ord,
+          pathHex,
+          state,
+          shipPathsById,
+          events,
+          map,
+          engineEvents,
+          { sourceShipProtectedThisTurn },
+        );
+        return pathHex;
+      }
+
+      pushDestroyedOrdnance(ord.id, 'asteroidCollision', engineEvents);
+      return pathHex;
+    }
+
+    // 5. Planetary base detonation: only nukes devastate bases on entry;
+    // orbital torpedoes and mines fly over ground bases on gravity-ring hexes.
     if (
-      resolveOrdnanceContactAtHex(
-        ord,
-        contactedShips,
-        contactedOrdnance,
-        pathHex,
-        events,
-        rng,
-        engineEvents,
-      ) ||
-      forcedDetonationHex
+      ord.type === 'nuke' &&
+      mapHex?.base &&
+      !state.destroyedBases.includes(key)
     ) {
-      return forcedDetonationHex ?? pathHex;
+      devastateNukeHex(
+        ord,
+        pathHex,
+        state,
+        shipPathsById,
+        events,
+        map,
+        engineEvents,
+        { sourceShipProtectedThisTurn },
+      );
+      return pathHex;
     }
   }
 
@@ -654,7 +819,7 @@ export const moveOrdnance = (
   );
 
   for (const ord of state.ordnance) {
-    if (ord.lifecycle === 'destroyed') {
+    if (ord.lifecycle === 'destroyed' || ord.owner === movingPlayerId) {
       continue;
     }
 
@@ -665,9 +830,25 @@ export const moveOrdnance = (
         (ship.lifecycle !== 'landed' || ord.type === 'nuke'),
     );
 
-    if (
-      contactedShips.length > 0 &&
-      resolveOrdnanceContactAtHex(
+    if (contactedShips.length === 0) {
+      continue;
+    }
+
+    let detonated = false;
+    if (ord.type === 'nuke') {
+      devastateNukeHex(
+        ord,
+        ord.position,
+        state,
+        shipPathsById,
+        events,
+        map,
+        engineEvents,
+        { includeMovingEntryShips: true },
+      );
+      detonated = true;
+    } else {
+      detonated = resolveOrdnanceContactAtHex(
         ord,
         contactedShips,
         [],
@@ -675,8 +856,10 @@ export const moveOrdnance = (
         events,
         rng,
         engineEvents,
-      )
-    ) {
+      );
+    }
+
+    if (detonated) {
       ordnanceMovements.push({
         ordnanceId: ord.id,
         owner: ord.owner,
@@ -689,6 +872,16 @@ export const moveOrdnance = (
       ord.lifecycle = 'destroyed';
     }
   }
+
+  // Move all of the active player's ordnance simultaneously first so earlier
+  // ordnance in the array does not falsely rear-end later friendly ordnance at
+  // its unmoved pre-movement position.
+  const movedOrdnance: Array<{
+    ord: Ordnance;
+    from: { q: number; r: number };
+    finalDest: { q: number; r: number };
+    finalPath: { q: number; r: number }[];
+  }> = [];
 
   for (const ord of state.ordnance) {
     if (ord.lifecycle === 'destroyed' || ord.owner !== movingPlayerId) continue;
@@ -718,111 +911,33 @@ export const moveOrdnance = (
       })),
     });
 
-    let detonationHex: { q: number; r: number } | null = null;
+    movedOrdnance.push({ ord, from, finalDest, finalPath });
+  }
 
-    for (let pi = 0; pi < finalPath.length; pi++) {
-      const hex = map.hexes.get(hexKey(finalPath[pi]));
-
-      if (hex?.body) {
-        if (ord.type === 'nuke') {
-          const entryHex = pi > 0 ? finalPath[pi - 1] : finalPath[pi];
-          const entryKey = hexKey(entryHex);
-          detonationHex = entryHex;
-
-          if (
-            map.hexes.get(entryKey)?.base &&
-            !state.destroyedBases.includes(entryKey)
-          ) {
-            pushDestroyedBase(state, entryHex, engineEvents);
-          }
-
-          for (const ship of state.ships) {
-            if (
-              ship.lifecycle !== 'destroyed' &&
-              hexEqual(ship.position, entryHex)
-            ) {
-              ship.lifecycle = 'destroyed';
-              ship.deathCause = 'nuke';
-              ship.killedBy = asShipId(ord.id);
-              ship.velocity = { dq: 0, dr: 0 };
-
-              events.push({
-                type: 'nukeDetonation',
-                shipId: ship.id,
-                hex: entryHex,
-                dieRoll: 0,
-                damageType: 'eliminated',
-                disabledTurns: 0,
-                ordnanceId: ord.id,
-              });
-
-              engineEvents?.push({
-                type: 'ordnanceDetonated',
-                ordnanceId: ord.id,
-                ordnanceType: ord.type,
-                hex: entryHex,
-                targetShipId: ship.id,
-                roll: 0,
-                damageType: 'eliminated',
-                disabledTurns: 0,
-              });
-              pushDestroyedOrdnance(ord.id, ord.type, engineEvents);
-              engineEvents?.push(shipDestroyedEvent(ship, ord.type));
-            }
-          }
-
-          for (const other of state.ordnance) {
-            if (
-              other.id !== ord.id &&
-              other.lifecycle !== 'destroyed' &&
-              hexEqual(other.position, entryHex)
-            ) {
-              other.lifecycle = 'destroyed';
-              pushDestroyedOrdnance(other.id, ord.type, engineEvents);
-            }
-          }
-
-          if (
-            !engineEvents?.some(
-              (event) =>
-                event.type === 'ordnanceDestroyed' &&
-                event.ordnanceId === ord.id,
-            )
-          ) {
-            engineEvents?.push({
-              type: 'ordnanceDetonated',
-              ordnanceId: ord.id,
-              ordnanceType: ord.type,
-              hex: entryHex,
-              roll: 0,
-              damageType: 'none',
-              disabledTurns: 0,
-            });
-            pushDestroyedOrdnance(ord.id, ord.type, engineEvents);
-          }
-        }
-
-        if (ord.type !== 'nuke') {
-          detonationHex = finalPath[pi];
-          pushDestroyedOrdnance(ord.id, 'bodyCollision', engineEvents);
-        }
-        ord.lifecycle = 'destroyed';
-        break;
-      }
+  for (const { ord, from, finalDest, finalPath } of movedOrdnance) {
+    if (ord.lifecycle === 'destroyed') {
+      ordnanceMovements.push({
+        ordnanceId: ord.id,
+        owner: ord.owner,
+        ordnanceType: ord.type,
+        from,
+        to: finalDest,
+        path: finalPath,
+        detonated: true,
+      });
+      continue;
     }
 
-    if (detonationHex === null && ord.lifecycle !== 'destroyed') {
-      detonationHex = checkOrdnanceDetonation(
-        ord,
-        state,
-        shipPathsById,
-        finalPath,
-        events,
-        map,
-        rng,
-        engineEvents,
-      );
-    }
+    const detonationHex = resolveOrdnancePathDetonation(
+      ord,
+      state,
+      shipPathsById,
+      finalPath,
+      events,
+      map,
+      rng,
+      engineEvents,
+    );
 
     const detonated = detonationHex !== null;
     const movementPath = detonationHex

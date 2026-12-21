@@ -156,6 +156,13 @@ const resolveWeakGravityToggle = (
   return null;
 };
 
+const isExcludedOverloadHex = (
+  targetHex: HexCoord,
+  originHex: HexCoord,
+): boolean =>
+  hexEqual(targetHex, originHex) ||
+  HEX_DIRECTIONS.some((dir) => hexEqual(targetHex, hexAdd(originHex, dir)));
+
 const resolveOverloadToggle = (
   ship: Ship,
   clickHex: HexCoord,
@@ -175,6 +182,10 @@ const resolveOverloadToggle = (
     ship.lifecycle === 'landed' ? null : predictDestination(ship);
 
   const launchHex = predictedDestination ?? ship.position;
+
+  if (isExcludedOverloadHex(clickHex, launchHex)) {
+    return null;
+  }
 
   const burnDestination = hexAdd(launchHex, HEX_DIRECTIONS[currentBurn]);
 

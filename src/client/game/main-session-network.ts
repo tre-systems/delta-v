@@ -2,7 +2,7 @@ import { createGame } from '../../shared/engine/game-engine';
 import { asGameId } from '../../shared/ids';
 import type { ScenarioKey } from '../../shared/map-data';
 import { findBaseHex, isValidScenario, SCENARIOS } from '../../shared/map-data';
-import type { GameState } from '../../shared/types/domain';
+import type { GameState, PlayerId } from '../../shared/types/domain';
 import type { S2C } from '../../shared/types/protocol';
 import type { Renderer } from '../renderer/renderer';
 import type { ScenarioBriefingCopyOverride } from '../ui/scenario-briefing-view';
@@ -79,53 +79,66 @@ export const startLocalGameFromMain = (
   deps: MainNetworkDeps,
   scenario: string,
   briefingCopy?: ScenarioBriefingCopyOverride,
+  preferredSide?: PlayerId | null,
 ): void => {
   deps.ui.overlay.hideGameOver();
   deps.ui.log.setLocalGame(true);
-  startLocalGameSession(
-    {
-      ctx: deps.ctx,
-      createLocalTransport: deps.createLocalTransport,
-      createLocalGameState: (selectedScenario) => {
-        const { def, key } = resolveScenario(selectedScenario);
-        return createGame(
-          def,
-          deps.map,
-          asGameId('LOCAL'),
-          findBaseHex,
-          undefined,
-          key,
-        );
-      },
-      getScenarioName: (selectedScenario) =>
-        resolveScenario(selectedScenario).def.name,
-      resetTurnTelemetry: () => deps.turnTelemetry.reset(),
-      clearTrails: () => deps.renderer.clearTrails(),
-      clearLog: () => deps.ui.log.clear(),
-      setChatEnabled: (enabled) => deps.ui.log.setChatEnabled(enabled),
-      logText: (text) => deps.ui.log.logText(text),
-      trackGameCreated: (details) => {
-        const entry = deps.ctx.onboardingEntry;
-        const props = entry ? { ...details, entry } : details;
-        deps.track('game_created', props);
-        deps.track('ai_game_started', {
-          scenario: details.scenario,
-          difficulty: details.difficulty,
-          ...(entry ? { entry } : {}),
-        });
-        if (entry === 'post_training') {
-          deps.ctx.onboardingEntry = null;
-        }
-      },
-      applyGameState: deps.applyGameState,
-      logScenarioBriefing: () => deps.hud.logScenarioBriefing(),
-      showScenarioBriefing: (state, playerId) =>
-        deps.ui.showScenarioBriefing(state, playerId, briefingCopy),
-      setState: deps.setState,
-      runLocalAI: deps.runLocalAI,
+  const sessionDeps = {
+    ctx: deps.ctx,
+    createLocalTransport: deps.createLocalTransport,
+    createLocalGameState: (selectedScenario: string) => {
+      const { def, key } = resolveScenario(selectedScenario);
+      const localRng =
+        deps.ctx.onboardingEntry === 'training' ? () => 0 : Math.random;
+      return createGame(
+        def,
+        deps.map,
+        asGameId('LOCAL'),
+        findBaseHex,
+        localRng,
+        key,
+      );
     },
-    scenario,
-  );
+    getScenarioName: (selectedScenario: string) =>
+      resolveScenario(selectedScenario).def.name,
+    resetTurnTelemetry: () => deps.turnTelemetry.reset(),
+    clearTrails: () => deps.renderer.clearTrails(),
+    clearLog: () => deps.ui.log.clear(),
+    setChatEnabled: (enabled: boolean) => deps.ui.log.setChatEnabled(enabled),
+    logText: (text: string) => deps.ui.log.logText(text),
+    trackGameCreated: (details: {
+      scenario: string;
+      mode: 'local';
+      difficulty: import('../../shared/ai').AIDifficulty;
+    }) => {
+      const entry = deps.ctx.onboardingEntry;
+      const props = entry ? { ...details, entry } : details;
+      deps.track('game_created', props);
+      deps.track('ai_game_started', {
+        scenario: details.scenario,
+        difficulty: details.difficulty,
+        ...(entry ? { entry } : {}),
+      });
+      if (entry === 'post_training') {
+        deps.ctx.onboardingEntry = null;
+      }
+    },
+    applyGameState: deps.applyGameState,
+    logScenarioBriefing: () => deps.hud.logScenarioBriefing(),
+    showScenarioBriefing: (
+      state: GameState,
+      playerId: PlayerId,
+      onDismiss?: () => void,
+    ) => deps.ui.showScenarioBriefing(state, playerId, briefingCopy, onDismiss),
+    setState: deps.setState,
+    runLocalAI: deps.runLocalAI,
+  };
+
+  if (preferredSide !== undefined) {
+    startLocalGameSession(sessionDeps, scenario, preferredSide);
+  } else {
+    startLocalGameSession(sessionDeps, scenario);
+  }
 };
 
 export const resumeLocalGameFromMain = (
@@ -165,8 +178,8 @@ export const resumeLocalGameFromMain = (
       },
       applyGameState: deps.applyGameState,
       logScenarioBriefing: () => deps.hud.logScenarioBriefing(),
-      showScenarioBriefing: (state, playerId) =>
-        deps.ui.showScenarioBriefing(state, playerId),
+      showScenarioBriefing: (state, playerId, onDismiss) =>
+        deps.ui.showScenarioBriefing(state, playerId, undefined, onDismiss),
       setState: deps.setState,
       runLocalAI: deps.runLocalAI,
     },
@@ -231,6 +244,8 @@ export const beginArchivedReplayFromMain = (
         resetTurnTelemetry: () => deps.turnTelemetry.reset(),
         replaceRoute: () => replaceMainRoute('/matches'),
         setState: deps.setState,
+        hideGameOver: () => deps.ui.overlay.hideGameOver(),
+        hideScenarioBriefing: () => deps.ui.hideScenarioBriefing?.(),
       });
     },
     setScenario: (scenario) => {
@@ -317,6 +332,8 @@ export const exitToMenuFromMain = (deps: MainNetworkDeps): void => {
     resetTurnTelemetry: () => deps.turnTelemetry.reset(),
     replaceRoute: () => replaceMainRoute('/'),
     setState: deps.setState,
+    hideGameOver: () => deps.ui.overlay.hideGameOver(),
+    hideScenarioBriefing: () => deps.ui.hideScenarioBriefing?.(),
   });
 };
 
@@ -330,5 +347,7 @@ export const exitArchivedReplayFromMain = (deps: MainNetworkDeps): void => {
     resetTurnTelemetry: () => deps.turnTelemetry.reset(),
     replaceRoute: () => replaceMainRoute('/matches'),
     setState: deps.setState,
+    hideGameOver: () => deps.ui.overlay.hideGameOver(),
+    hideScenarioBriefing: () => deps.ui.hideScenarioBriefing?.(),
   });
 };

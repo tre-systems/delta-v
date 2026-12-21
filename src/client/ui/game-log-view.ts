@@ -46,6 +46,9 @@ export interface GameLogView {
 export const createGameLogView = (deps: GameLogViewDeps): GameLogView => {
   const scope = createDisposalScope();
   const gameLogEl = byId('gameLog');
+  const gameLogCloseBtn = document.getElementById(
+    'gameLogCloseBtn',
+  ) as HTMLButtonElement | null;
   const logEntriesEl = byId('logEntries');
   const chatInputRow = byId('chatInputRow');
   const chatInput = byId<HTMLInputElement>('chatInput');
@@ -80,7 +83,9 @@ export const createGameLogView = (deps: GameLogViewDeps): GameLogView => {
   logStatusBar.setAttribute('aria-live', 'polite');
   logStatusBar.setAttribute('aria-atomic', 'true');
   logStatusBar.appendChild(logStatusText);
-  gameLogEl.insertBefore(logStatusBar, gameLogEl.firstChild);
+  const statusInsertBefore =
+    logEntriesEl.parentNode === gameLogEl ? logEntriesEl : gameLogEl.firstChild;
+  gameLogEl.insertBefore(logStatusBar, statusInsertBefore);
 
   const scrollToBottom = (): void => {
     logEntriesEl.scrollTop = logEntriesEl.scrollHeight;
@@ -164,6 +169,7 @@ export const createGameLogView = (deps: GameLogViewDeps): GameLogView => {
       attributes: true,
       attributeFilter: ['class'],
     });
+    scope.add(() => observer.disconnect());
   }
 
   const setLocalGame = (isLocal: boolean): void => {
@@ -257,7 +263,7 @@ export const createGameLogView = (deps: GameLogViewDeps): GameLogView => {
   };
 
   const dispose = (): void => {
-    document.body.classList.remove('game-log-chat-active');
+    document.body.classList.remove('game-log-chat-active', 'game-log-expanded');
     scope.dispose();
   };
 
@@ -321,12 +327,12 @@ export const createGameLogView = (deps: GameLogViewDeps): GameLogView => {
       }
     });
 
-    listen(gameLogEl, 'click', (event) => {
-      if ((event.target as HTMLElement).closest('.chat-input')) {
-        return;
-      }
-      collapse();
-    });
+    if (gameLogCloseBtn) {
+      listen(gameLogCloseBtn, 'click', (event) => {
+        event.stopPropagation();
+        collapse();
+      });
+    }
 
     const latestBarCopySignal = computed(() => {
       const statusText = statusTextSignal.value;
@@ -393,6 +399,7 @@ export const createGameLogView = (deps: GameLogViewDeps): GameLogView => {
         'game-log-chat-active',
         v.gameLog === 'flex' && chatEnabledSignal.value,
       );
+      document.body.classList.toggle('game-log-expanded', v.gameLog === 'flex');
     });
 
     effect(() => {

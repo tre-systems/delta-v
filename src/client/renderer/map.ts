@@ -347,6 +347,6 @@ export const buildLandingObjectiveView = (
     strokeStyle: `rgba(100, 255, 100, ${pulse})`,
     labelStyle: `rgba(100, 255, 100, ${0.5 + pulse * 0.3})`,
     labelText: '▼ TARGET',
-    labelY: center.y + radius + 24,
+    labelY: center.y + radius + 34,
   };
 };

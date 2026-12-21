@@ -81,10 +81,10 @@ const buildAIOrdnanceLogEntries = (
 };
 
 // Single-player AI runs against the client's local simulation, not an
-// authoritative server. Local play doesn't have access to a seeded match
-// RNG, so a deterministic mid-bias function keeps heuristics stable across
-// replays of the same opening. Callers may override in tests.
-const LOCAL_AI_RNG: () => number = () => 0.5;
+// authoritative server. Use Math.random() by default so difficulty handicaps
+// (such as Easy AI burn noise and chance-based ordnance/combat gating) work
+// properly in local play. Callers may inject a deterministic rng in tests.
+const LOCAL_AI_RNG: () => number = () => Math.random();
 
 export const deriveAIActionPlan = (
   state: GameState | null,

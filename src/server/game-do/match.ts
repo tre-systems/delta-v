@@ -4,7 +4,11 @@ import type { ScenarioKey } from '../../shared/map-data';
 import { findBaseHex } from '../../shared/map-data';
 import { mulberry32 } from '../../shared/prng';
 import type { ScenarioDefinition, SolarSystemMap } from '../../shared/types';
-import type { GameState, PlayerId } from '../../shared/types/domain';
+import {
+  ErrorCode,
+  type GameState,
+  type PlayerId,
+} from '../../shared/types/domain';
 import type { RoomConfig } from '../protocol';
 import { allocateMatchIdentity, saveMatchCreatedAt } from './archive';
 import type { StatefulServerMessage } from './message-builders';
@@ -78,8 +82,10 @@ export const initGameSession = async (deps: InitGameDeps): Promise<void> => {
 
 type HandleRematchDeps = {
   storage: DurableObjectStorage;
+  getCurrentGameState: () => Promise<GameState | null>;
   initGame: () => Promise<void>;
   broadcast: (msg: { type: 'rematchPending' }) => void;
+  sendError?: (message: string, code: ErrorCode) => void;
   getRequiredVotes: () => Promise<number>;
 };
 
@@ -101,6 +107,15 @@ export const handleRematchRequest = async (
   deps: HandleRematchDeps,
   playerId: PlayerId,
 ): Promise<void> => {
+  const gameState = await deps.getCurrentGameState();
+  if (!gameState || gameState.phase !== 'gameOver') {
+    deps.sendError?.(
+      'Rematch is only available after the game ends',
+      ErrorCode.NOT_ALLOWED,
+    );
+    return;
+  }
+
   const requests =
     (await deps.storage.get<number[]>(GAME_DO_STORAGE_KEYS.rematchRequests)) ??
     [];

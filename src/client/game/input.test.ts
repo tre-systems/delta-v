@@ -178,6 +178,45 @@ describe('game client input helpers', () => {
     });
   });
 
+  it('excludes the drift hex and primary 1-burn ring from overload hit-testing', () => {
+    const state = createState({
+      ships: [
+        createShip({
+          position: { q: 0, r: 0 },
+          velocity: { dq: 2, dr: 0 },
+        }),
+      ],
+    });
+    const driftHex = { q: 2, r: 0 };
+    const adjacentPrimaryBurnHex = hexAdd(driftHex, HEX_DIRECTIONS[1]);
+    const planning = createPlanning({
+      selectedShipId: 'ship-0',
+      burns: new Map([['ship-0', 0]]),
+    });
+
+    // Clicking an adjacent primary burn direction updates the 1-fuel burn
+    // instead of triggering a 2-fuel overload.
+    expect(
+      resolveAstrogationClick(
+        state,
+        simpleMap,
+        0,
+        planning,
+        adjacentPrimaryBurnHex,
+      ),
+    ).toEqual({
+      type: 'burnToggle',
+      shipId: asShipId('ship-0'),
+      direction: 1,
+      clearOverload: true,
+    });
+
+    // Clicking the drift hex does not trigger a self-cancelling overload.
+    expect(
+      resolveAstrogationClick(state, simpleMap, 0, planning, driftHex),
+    ).toEqual({ type: 'clearSelection' });
+  });
+
   it('toggles weak gravity choices before other astrogation interactions', () => {
     const map = buildSolarSystemMap();
     const weakHex = { q: 10, r: -7 };

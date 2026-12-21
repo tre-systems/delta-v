@@ -476,8 +476,9 @@ describe('projectConflictEvent', () => {
     expect(
       must(result.value.ships.find((s) => s.id === 's2')).firedThisPhase,
     ).toBeUndefined();
-    expect(result.value.combatTargetedThisPhase).toEqual([
-      combatTargetKey('ship', asShipId('s1')),
+    expect(result.value.combatTargetedThisPhase).toBeUndefined();
+    expect(result.value.combatCounterattackedThisPhase).toEqual([
+      asShipId('s2'),
     ]);
   });
 

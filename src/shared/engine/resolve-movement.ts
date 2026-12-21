@@ -1,4 +1,4 @@
-import { computeCourse, detectOrbit } from '../movement';
+import { computeCourse } from '../movement';
 import type {
   GameState,
   MovementEvent,
@@ -14,6 +14,7 @@ import { shouldEnterLogisticsPhase } from './logistics';
 import { moveOrdnance, queueAsteroidHazards } from './ordnance';
 import {
   OOB_DESTRUCTION_MARGIN,
+  shouldAutoLandShip,
   transitionPhaseWithEvent,
   usesEscapeInspectionRules,
 } from './util';
@@ -29,6 +30,7 @@ import {
   checkInspection,
   checkOrbitalBaseResupply,
   checkRamming,
+  checkTurnLimit,
   shipEscapeWinsAtCurrentPosition,
 } from './victory';
 
@@ -103,38 +105,26 @@ export const resolveMovementPhase = (
     if (ship.baseStatus === 'emplaced') continue;
 
     const isDisabled = ship.damage.disabledTurns > 0;
+    const cannotManeuver = isDisabled || ship.control === 'surrendered';
     const order = queuedOrders.get(ship.id);
-    let burn = isDisabled ? null : (order?.burn ?? null);
-    const overload = isDisabled ? null : (order?.overload ?? null);
+    let burn = cannotManeuver ? null : (order?.burn ?? null);
+    const overload = cannotManeuver ? null : (order?.overload ?? null);
     const burnCancelledByDisable =
       isDisabled &&
       ((order?.burn ?? null) !== null || (order?.overload ?? null) !== null);
 
     const from = { ...ship.position };
 
-    // Auto-land when orbiting the target body — no need for a
-    // manual toggle in race scenarios. Also auto-land the Grand Tour
-    // return leg: once all checkpoints have been ticked off and the
-    // ship is in orbit of its home body, there is nothing else to do
-    // except touch down, and a tester who "returned to Luna" without
-    // manually pressing LAND ended up staring at a turn that never
-    // ended.
-    const shipPlayer = state.players[ship.owner];
-    const targetBody = shipPlayer?.targetBody;
-    const orbitingBody = detectOrbit(ship, map);
-    const checkpoints = state.scenarioRules.checkpointBodies;
-    const allCheckpointsVisited = Boolean(
-      checkpoints &&
-        shipPlayer?.visitedBodies &&
-        checkpoints.every((b) => shipPlayer.visitedBodies?.includes(b)),
+    // Auto-land when coasting in orbit of the target body — no need for a
+    // manual toggle in race scenarios, while never overriding explicit burns
+    // or landing an empty ship when targetWinRequiresPassengers is enabled.
+    // Also auto-land the Grand Tour return leg.
+    const { shouldAutoLand, onReturnLeg } = shouldAutoLandShip(
+      state,
+      ship,
+      order,
+      map,
     );
-    const onReturnLeg =
-      allCheckpointsVisited &&
-      !!shipPlayer?.homeBody &&
-      orbitingBody === shipPlayer.homeBody;
-    const shouldAutoLand =
-      !order?.land &&
-      ((targetBody && orbitingBody === targetBody) || onReturnLeg);
 
     // The Grand Tour return leg predates the explicit no-direction
     // touchdown path below; keep synthesizing a burn here so historic
@@ -143,7 +133,7 @@ export const resolveMovementPhase = (
     if (
       onReturnLeg &&
       !order?.land &&
-      !isDisabled &&
+      !cannotManeuver &&
       burn === null &&
       ship.fuel > 0
     ) {
@@ -154,7 +144,7 @@ export const resolveMovementPhase = (
       overload,
       weakGravityChoices: order?.weakGravityChoices,
       destroyedBases: state.destroyedBases,
-      land: order?.land || shouldAutoLand || undefined,
+      land: (!cannotManeuver && order?.land) || shouldAutoLand || undefined,
     });
 
     const movementBase = {
@@ -350,7 +340,7 @@ export const resolveMovementPhase = (
     } else {
       checkGameEnd(state, map, engineEvents);
 
-      if (state.outcome === null) {
+      if (state.outcome === null && !checkTurnLimit(state, map, engineEvents)) {
         advanceTurn(state, engineEvents);
       }
     }

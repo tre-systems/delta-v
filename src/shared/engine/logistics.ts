@@ -12,8 +12,12 @@ import {
   type TransferOrder,
 } from '../types';
 import type { EngineEvent } from './engine-events';
-import { engineFailure, validatePhaseAction } from './util';
-import { advanceTurn, checkGameEnd } from './victory';
+import {
+  engineFailure,
+  getCargoUsedAfterResupply,
+  validatePhaseAction,
+} from './util';
+import { advanceTurn, checkGameEnd, checkTurnLimit } from './victory';
 export interface TransferPair {
   source: Ship;
   target: Ship;
@@ -29,8 +33,17 @@ const freeCargoCapacity = (ship: Ship, stats: ShipStatsLike): number => {
   if (isUnlimited(stats.cargo)) {
     return Number.POSITIVE_INFINITY;
   }
-  return stats.cargo - ship.cargoUsed - (ship.passengersAboard ?? 0);
+  return Math.max(
+    0,
+    stats.cargo - ship.cargoUsed - (ship.passengersAboard ?? 0),
+  );
 };
+
+// Expendable ordnance/cargo capacity that a target ship has consumed and can
+// reload from a donor (excludes carried orbital base mass, which cannot be
+// reloaded away).
+const reloadableCargoCapacity = (ship: Ship): number =>
+  Math.max(0, ship.cargoUsed - getCargoUsedAfterResupply(ship));
 
 type ShipStatsLike = { cargo: number };
 
@@ -94,12 +107,16 @@ export const getTransferEligiblePairs = (
       const maxFuel = canTransferFuel
         ? Math.min(source.fuel, targetStats.fuel - target.fuel)
         : 0;
-      const sourceCargoLoaded = source.cargoUsed;
-      const targetFree = freeCargoCapacity(target, targetStats);
-      const canTransferCargo = sourceCargoLoaded > 0 && targetFree > 0;
+      // Cargo transfer moves expendable ordnance/supplies from source to target:
+      // source spends its free cargo capacity (cargoUsed increases) and target
+      // regains ordnance capacity (cargoUsed decreases toward its base floor).
+      const sourceFree = freeCargoCapacity(source, sourceStats);
+      const targetReloadable = reloadableCargoCapacity(target);
+      const canTransferCargo = sourceFree > 0 && targetReloadable > 0;
       const maxCargo = canTransferCargo
-        ? Math.min(sourceCargoLoaded, targetFree)
+        ? Math.min(sourceFree, targetReloadable)
         : 0;
+      const targetFree = freeCargoCapacity(target, targetStats);
       const sourcePassengers = source.passengersAboard ?? 0;
       const passengerRescue = !!state.scenarioRules.passengerRescueEnabled;
       const canTransferPassengers =
@@ -144,6 +161,20 @@ const validateTransfer = (
 
   if (!source || !target) {
     return engineFailure(ErrorCode.INVALID_SHIP, 'Ship not found').error;
+  }
+
+  if (source.id === target.id) {
+    return engineFailure(
+      ErrorCode.INVALID_INPUT,
+      'Cannot transfer between a ship and itself',
+    ).error;
+  }
+
+  if (source.baseStatus === 'emplaced') {
+    return engineFailure(
+      ErrorCode.NOT_ALLOWED,
+      'Emplaced orbital bases cannot transfer cargo directly',
+    ).error;
   }
 
   if (!isTransferEligibleSource(source, playerId)) {
@@ -220,13 +251,14 @@ const validateTransfer = (
       ).error;
     }
   } else if (transfer.transferType === 'cargo') {
-    if (transfer.amount > source.cargoUsed) {
+    const sourceFree = freeCargoCapacity(source, sourceStats);
+    if (transfer.amount > sourceFree) {
       return engineFailure(ErrorCode.RESOURCE_LIMIT, 'Insufficient cargo')
         .error;
     }
-    const space = freeCargoCapacity(target, targetStats);
+    const targetReloadable = reloadableCargoCapacity(target);
 
-    if (transfer.amount > space) {
+    if (transfer.amount > targetReloadable) {
       return engineFailure(
         ErrorCode.RESOURCE_LIMIT,
         'Target cargo capacity exceeded',
@@ -304,8 +336,8 @@ export const processLogistics = (
         amount: transfer.amount,
       });
     } else if (transfer.transferType === 'cargo') {
-      source.cargoUsed -= transfer.amount;
-      target.cargoUsed += transfer.amount;
+      source.cargoUsed += transfer.amount;
+      target.cargoUsed -= transfer.amount;
       transferEvents.push({
         type: 'cargoTransferred',
         fromShipId: source.id,
@@ -340,7 +372,7 @@ export const processLogistics = (
 
   checkGameEnd(state, map, engineEvents);
 
-  if (state.outcome === null) {
+  if (state.outcome === null && !checkTurnLimit(state, map, engineEvents)) {
     advanceTurn(state, engineEvents);
   }
 
@@ -368,7 +400,7 @@ export const skipLogistics = (
 
   checkGameEnd(state, map, engineEvents);
 
-  if (state.outcome === null) {
+  if (state.outcome === null && !checkTurnLimit(state, map, engineEvents)) {
     advanceTurn(state, engineEvents);
   }
 

@@ -19,6 +19,12 @@
   margin-bottom: 1rem;
 }
 
+@media (max-width: 520px) {
+  .fleet-shop-list {
+    grid-template-columns: 1fr;
+  }
+}
+
 .fleet-shop-item {
   display: flex;
   justify-content: space-between;
@@ -232,16 +238,16 @@
   text-align: center;
 }
 .btn-transfer-adj {
-  width: 1.5rem;
-  height: 1.5rem;
+  min-width: 2.75rem;
+  min-height: 2.75rem;
   border: 1px solid rgba(255, 255, 255, 0.15);
-  border-radius: 0.25rem;
+  border-radius: 0.35rem;
   background: rgba(255, 255, 255, 0.05);
   color: var(--text);
-  font-size: 0.875rem;
+  font-size: 1rem;
   cursor: pointer;
   padding: 0;
-  line-height: 1.375;
+  line-height: 1;
 }
 .btn-transfer-adj:hover { background: rgba(255, 255, 255, 0.12); }
 .btn-transfer-max {

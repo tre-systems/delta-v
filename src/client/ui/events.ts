@@ -1,5 +1,9 @@
 import type { AIDifficulty } from '../../shared/ai';
-import type { FleetPurchase, OrdnanceType } from '../../shared/types/domain';
+import type {
+  FleetPurchase,
+  OrdnanceType,
+  PlayerId,
+} from '../../shared/types/domain';
 import { byId, listen } from '../dom';
 import type { Dispose } from '../reactive';
 
@@ -18,7 +22,11 @@ export type UIEvent =
       difficulty: AIDifficulty;
       /** Replays the guided first-flight tutorial for this local match. */
       training?: true;
+      /** Optional side override for asymmetric single-player scenarios. */
+      playerSide?: PlayerId | null;
     }
+  | { type: 'resumeLocalGame' }
+  | { type: 'discardLocalGame' }
   | { type: 'join'; code: string; playerToken?: string | null }
   // In-game actions
   | { type: 'undo' }
@@ -45,6 +53,7 @@ export type UIEvent =
   | { type: 'replayNext' }
   | { type: 'replayEnd' }
   | { type: 'replayCycleSpeed' }
+  | { type: 'returnReplayToSummary' }
   | { type: 'exitReplay' }
   | { type: 'exit' }
   | { type: 'selectShip'; shipId: string }
@@ -83,14 +92,6 @@ export const ACTION_BUTTON_BINDINGS = [
 
 export const STATIC_BUTTON_BINDINGS = [
   ...ACTION_BUTTON_BINDINGS,
-  {
-    id: 'nextMissionBtn',
-    event: {
-      type: 'startSinglePlayer',
-      scenario: 'duel',
-      difficulty: 'easy',
-    },
-  },
   { id: 'rematchBtn', event: { type: 'rematch' } },
   { id: 'replayMatchPrevBtn', event: { type: 'replayMatchPrev' } },
   { id: 'replayMatchNextBtn', event: { type: 'replayMatchNext' } },
@@ -115,6 +116,14 @@ export const bindStaticButtonEvents = (
     trackDispose(
       listen(byId(binding.id), 'click', () => {
         emit(binding.event);
+      }),
+    );
+  }
+  const replayBarSummaryBtn = document.getElementById('replayBarSummaryBtn');
+  if (replayBarSummaryBtn) {
+    trackDispose(
+      listen(replayBarSummaryBtn, 'click', () => {
+        emit({ type: 'returnReplayToSummary' });
       }),
     );
   }

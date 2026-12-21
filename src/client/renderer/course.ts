@@ -299,15 +299,20 @@ const buildBurnMarkers = (
 
 const computeGhostHeading = (
   ship: GameState['ships'][number],
-  _burn: number | null,
+  burn: number | null,
   hexSize: number,
 ): number => {
-  if (
-    ship.lastBurnDirection !== undefined &&
-    ship.lastBurnDirection >= 0 &&
-    ship.lastBurnDirection < HEX_DIRECTIONS.length
-  ) {
-    const dir = HEX_DIRECTIONS[ship.lastBurnDirection];
+  const dirIndex =
+    burn !== null && burn >= 0 && burn < HEX_DIRECTIONS.length
+      ? burn
+      : ship.lastBurnDirection !== undefined &&
+          ship.lastBurnDirection >= 0 &&
+          ship.lastBurnDirection < HEX_DIRECTIONS.length
+        ? ship.lastBurnDirection
+        : null;
+
+  if (dirIndex !== null) {
+    const dir = HEX_DIRECTIONS[dirIndex];
     const from = hexToPixel(ship.position, hexSize);
     const to = hexToPixel(hexAdd(ship.position, dir), hexSize);
     return Math.atan2(to.y - from.y, to.x - from.x);
@@ -365,6 +370,14 @@ const buildOverloadMarkers = (
     if (overload === direction) return;
 
     const targetHex = hexAdd(burnDestination, HEX_DIRECTIONS[direction]);
+    if (
+      hexEqual(targetHex, predictedDestination) ||
+      HEX_DIRECTIONS.some((dir) =>
+        hexEqual(targetHex, hexAdd(predictedDestination, dir)),
+      )
+    ) {
+      return;
+    }
     const target = hexToPixel(targetHex, hexSize);
 
     markers.push(
@@ -507,11 +520,116 @@ export const buildAstrogationCoursePreviewViews = (
 
     const takeoffSegment = null;
     const mainPath = course.path;
+    const lineColor =
+      course.outcome === 'crash'
+        ? '#ff5555'
+        : course.outcome === 'landing'
+          ? '#66e088'
+          : '#64dcff';
+    const fuelCostLabel: CoursePreviewView['fuelCostLabel'] =
+      course.outcome === 'landing'
+        ? {
+            position: { x: destination.x, y: destination.y - 20 },
+            text: course.landedAt ? `LAND ${course.landedAt}` : 'LAND',
+            color: '#66e088',
+          }
+        : course.outcome === 'crash'
+          ? {
+              position: { x: destination.x, y: destination.y - 20 },
+              text: course.crashBody ? `CRASH: ${course.crashBody}` : 'CRASH',
+              color: '#ff7070',
+            }
+          : burn !== null
+            ? {
+                position: { x: destination.x, y: destination.y - 20 },
+                text: overload !== null ? '-2F' : '-1F',
+                color: overload !== null ? '#ffaa44' : '#7ad7ff',
+              }
+            : null;
+
+    // Live hover trajectory preview: hovering another burn circle shows a
+    // translucent ghost route, 2-turn drift, and crash/landing/fuel tag
+    // before the player clicks.
+    if (isSelected && !isDisabled && planning.hoverHex && ship.fuel > 0) {
+      const hoveredDir = HEX_DIRECTIONS.findIndex(
+        (dir, idx) =>
+          idx !== burn &&
+          hexEqual(
+            hexAdd(predictedDestination, dir),
+            planning.hoverHex as HexCoord,
+          ),
+      );
+      if (hoveredDir >= 0) {
+        const hoverCourse = computeCourse(ship, hoveredDir, map, {
+          weakGravityChoices,
+          destroyedBases: state.destroyedBases,
+        });
+        const hoverDest = hexToPixel(hoverCourse.destination, hexSize);
+        const hoverColor =
+          hoverCourse.outcome === 'crash'
+            ? 'rgba(255, 92, 92, 0.72)'
+            : hoverCourse.outcome === 'landing'
+              ? 'rgba(102, 224, 136, 0.76)'
+              : 'rgba(130, 232, 255, 0.56)';
+        const hoverTag =
+          hoverCourse.outcome === 'crash'
+            ? hoverCourse.crashBody
+              ? `CRASH: ${hoverCourse.crashBody}`
+              : 'CRASH'
+            : hoverCourse.outcome === 'landing'
+              ? 'LAND (-1F)'
+              : '-1F';
+        previews.push({
+          shipId: `${ship.id}:hover`,
+          linePoints: hoverCourse.path.map((hex) => hexToPixel(hex, hexSize)),
+          lineColor: hoverColor,
+          lineWidth: 1.75,
+          lineDash: [4, 4],
+          takeoffSegment: null,
+          gravityArrows: [],
+          ghostShip:
+            hoverCourse.outcome === 'crash'
+              ? null
+              : {
+                  position: hoverDest,
+                  owner: ship.owner,
+                  shipType: ship.type,
+                  alpha: 0.22,
+                  heading: computeGhostHeading(ship, hoveredDir, hexSize),
+                },
+          crashMarker:
+            hoverCourse.outcome === 'crash'
+              ? { position: hexToPixel(hoverCourse.crashHex, hexSize) }
+              : null,
+          burnMarkers: [],
+          burnArrow: null,
+          overloadMarkers: [],
+          overloadArrow: null,
+          weakGravityMarkers: [],
+          pendingGravityArrows: hoverCourse.enteredGravityEffects
+            .filter((gravity) => gravity.strength === 'full')
+            .map((gravity) =>
+              buildGravityArrow(
+                gravity.hex,
+                gravity.direction,
+                hexSize,
+                'rgba(120, 240, 240, 0.45)',
+              ),
+            ),
+          fuelCostLabel: {
+            position: { x: hoverDest.x, y: hoverDest.y - 20 },
+            text: hoverTag,
+            color: hoverColor,
+          },
+          driftSegments: buildDriftSegments(ship, hoverCourse, map, hexSize),
+        });
+      }
+    }
 
     previews.push({
       shipId: ship.id,
       linePoints: mainPath.map((hex) => hexToPixel(hex, hexSize)),
-      lineColor: course.outcome === 'crash' ? '#ff5555' : '#64dcff',
+      lineColor,
       lineWidth: 2.35,
       lineDash: burn !== null ? [] : [6, 4],
       takeoffSegment,
@@ -605,7 +723,7 @@ export const buildAstrogationCoursePreviewViews = (
               )
           : [],
 
-      fuelCostLabel: null,
+      fuelCostLabel,
 
       driftSegments: isSelected
         ? buildDriftSegments(ship, course, map, hexSize)

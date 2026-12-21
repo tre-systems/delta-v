@@ -54,6 +54,8 @@ describe('allowedActionTypesForPhase', () => {
     expect([...allowedActionTypesForPhase('combat')]).toEqual([
       'beginCombat',
       'combat',
+      'combatSingle',
+      'endCombat',
       'skipCombat',
     ]);
     expect([...allowedActionTypesForPhase('logistics')]).toEqual([
@@ -437,11 +439,11 @@ describe('buildObservation', () => {
 });
 
 describe('withCompactObservationState', () => {
-  it('retains only phase, turnNumber, and activePlayer on state', () => {
+  it('retains phase, turnNumber, activePlayer, players, and outcome on state', () => {
     const obs = buildObservation(state, 0, { gameCode: 'X', map });
     const compact = withCompactObservationState(obs);
     expect(Object.keys(compact.state).sort()).toEqual(
-      ['activePlayer', 'phase', 'turnNumber'].sort(),
+      ['activePlayer', 'outcome', 'phase', 'players', 'turnNumber'].sort(),
     );
     expect(compact.candidates).toEqual(obs.candidates);
   });
@@ -476,6 +478,8 @@ describe('shapeObservationState', () => {
       phase: obs.state.phase,
       turnNumber: obs.state.turnNumber,
       activePlayer: obs.state.activePlayer,
+      players: obs.state.players,
+      outcome: obs.state.outcome,
     });
   });
 
@@ -489,6 +493,8 @@ describe('shapeObservationState', () => {
       phase: obs.state.phase,
       turnNumber: obs.state.turnNumber,
       activePlayer: obs.state.activePlayer,
+      players: obs.state.players,
+      outcome: obs.state.outcome,
     });
     expect(fullOverride.state).toBe(obs.state);
     expect(fullOverride.state).toHaveProperty('ships');

@@ -10,7 +10,12 @@ import {
 } from './hex';
 import { asShipId } from './ids';
 import { buildSolarSystemMap, findBaseHex, findBaseHexes } from './map-data';
-import { canBurn, computeCourse, predictDestination } from './movement';
+import {
+  canBurn,
+  computeCourse,
+  detectOrbit,
+  predictDestination,
+} from './movement';
 import type { Ship, SolarSystemMap } from './types';
 
 let map: SolarSystemMap;
@@ -1070,5 +1075,111 @@ describe('canBurn', () => {
   });
   it('returns false when fuel = 0', () => {
     expect(canBurn(makeShip({ fuel: 0 }))).toBe(false);
+  });
+});
+describe('Wave 1B movement, orbit, and landing invariants', () => {
+  it('treats NW and SE planet hexside grazes symmetrically without crashing', () => {
+    // Mars center is (-9, -5). Grazing NW (-10,-5)->(-9,-4) and SE (-8,-5)->(-9,-6)
+    // both run along Mars's hexside without definitively entering (-9,-5).
+    const nwShip = makeShip({
+      position: { q: -10, r: -4 },
+      velocity: { dq: 1, dr: -2 },
+    });
+    const seShip = makeShip({
+      position: { q: -8, r: -6 },
+      velocity: { dq: -1, dr: 2 },
+    });
+    const nwCourse = computeCourse(nwShip, null, map);
+    const seCourse = computeCourse(seShip, null, map);
+    expect(nwCourse.outcome).toBe('normal');
+    expect(seCourse.outcome).toBe('normal');
+  });
+
+  it('detectOrbit rejects plunging into Mars core, radial drift, and stationary drift', () => {
+    // East of Mars (-8, -5), Mars gravity pulls W (-1, 0).
+    const plunge = makeShip({
+      position: { q: -8, r: -5 },
+      velocity: { dq: -1, dr: 0 },
+      pendingGravityEffects: [
+        {
+          hex: { q: -8, r: -5 },
+          direction: 3,
+          bodyName: 'Mars',
+          strength: 'full',
+          ignored: false,
+        },
+      ],
+    });
+    // Plunges straight through Mars center (-9, -5) to (-10, -5).
+    expect(detectOrbit(plunge, map)).toBeNull();
+
+    // Outward velocity (+1, 0) cancelled by gravity (-1, 0) => stationary drift.
+    const stationary = makeShip({
+      position: { q: -8, r: -5 },
+      velocity: { dq: 1, dr: 0 },
+      pendingGravityEffects: [
+        {
+          hex: { q: -8, r: -5 },
+          direction: 3,
+          bodyName: 'Mars',
+          strength: 'full',
+          ignored: false,
+        },
+      ],
+    });
+    expect(detectOrbit(stationary, map)).toBeNull();
+
+    // Radial drift away from Venus into non-orbital radius.
+    const radial = makeShip({
+      position: { q: -5, r: 7 },
+      velocity: { dq: 1, dr: 0 },
+      pendingGravityEffects: [],
+    });
+    expect(detectOrbit(radial, map)).toBeNull();
+  });
+
+  it('computeCourse applies pendingGravityEffects before checking orbital landing', () => {
+    // Ship at Venus NW gravity ring (-7, 5) plunging toward Venus with velocity (0, 1)
+    // AND pending Venus gravity (0, 1): a 1-fuel burn with land: true must not erase
+    // pendingGravityEffects to fake a landing.
+    const plungingShip = makeShip({
+      type: 'liner',
+      position: { q: -7, r: 5 },
+      velocity: { dq: 0, dr: 1 },
+      pendingGravityEffects: [
+        {
+          hex: { q: -7, r: 5 },
+          direction: 5,
+          bodyName: 'Venus',
+          strength: 'full',
+          ignored: false,
+        },
+      ],
+    });
+    for (let burn = 0; burn < 6; burn++) {
+      const course = computeCourse(plungingShip, burn, map, { land: true });
+      expect(course.outcome).not.toBe('landing');
+    }
+  });
+
+  it('buildOrbitalLandingCourse rejects teleporting through a body core to a far-side base', () => {
+    // Io center is (-1, -14), single base is East at (0, -14).
+    // Ship orbiting on the West side of Io at (-2, -14) is distance 2 from the base.
+    const farSideOrbit = makeShip({
+      position: { q: -2, r: -14 },
+      velocity: { dq: -1, dr: 1 },
+      pendingGravityEffects: [
+        {
+          hex: { q: -2, r: -14 },
+          direction: 0,
+          bodyName: 'Io',
+          strength: 'weak',
+          ignored: false,
+        },
+      ],
+    });
+    expect(detectOrbit(farSideOrbit, map)).toBe('Io');
+    const course = computeCourse(farSideOrbit, null, map, { land: true });
+    expect(course.outcome).not.toBe('landing');
   });
 });

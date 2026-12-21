@@ -221,6 +221,12 @@ const getFleetStatus = (
   return { text, ariaLabel: ariaLabel || text };
 };
 
+const ORDNANCE_READY_TITLES: Record<Ordnance['type'], string> = {
+  mine: 'Launch Mine (10 cargo · damages ships entering hex)',
+  torpedo: 'Launch Torpedo (20 cargo · boost with click or keys 1–6)',
+  nuke: 'Launch Nuke (20 cargo · heavy area blast)',
+};
+
 const getOrdnanceActionState = (
   state: GameState,
   selectedShip: ReturnType<typeof getSelectedShip>,
@@ -240,28 +246,30 @@ const getOrdnanceActionState = (
     return {
       visible: true,
       disabled: true,
-      title: '',
+      title: ORDNANCE_READY_TITLES[ordnanceType],
     };
   }
 
   const error = validateOrdnanceLaunch(state, selectedShip, ordnanceType, map);
   const condensedTitle =
-    error?.message === 'Only warships and orbital bases can launch torpedoes'
-      ? 'Warships or bases only'
-      : error?.message === 'Ship must change course when launching a mine'
-        ? 'Needs a course change'
-        : error?.message === 'Committed mine launch course must leave this hex'
-          ? 'Mine needs leaving hex'
-          : error?.message?.startsWith('Not enough cargo')
-            ? 'Not enough cargo'
-            : error?.message === 'Cannot launch ordnance while landed'
-              ? 'Cannot launch while landed'
-              : error?.message ===
-                  'Ships cannot launch ordnance during a turn in which they resupply'
-                ? 'Resupplied this turn'
-                : error?.message === 'Ship is disabled'
-                  ? 'Ship disabled'
-                  : (error?.message ?? '');
+    error === null
+      ? ORDNANCE_READY_TITLES[ordnanceType]
+      : error.message === 'Only warships and orbital bases can launch torpedoes'
+        ? 'Warships or bases only'
+        : error.message === 'Ship must change course when launching a mine'
+          ? 'Needs a course change'
+          : error.message === 'Committed mine launch course must leave this hex'
+            ? 'Mine needs leaving hex'
+            : error.message.startsWith('Not enough cargo')
+              ? 'Not enough cargo'
+              : error.message === 'Cannot launch ordnance while landed'
+                ? 'Cannot launch while landed'
+                : error.message ===
+                    'Ships cannot launch ordnance during a turn in which they resupply'
+                  ? 'Resupplied this turn'
+                  : error.message === 'Ship is disabled'
+                    ? 'Ship disabled'
+                    : error.message;
 
   return {
     visible: true,
@@ -391,12 +399,33 @@ export const deriveHudViewModel = (
             );
             const rangeMod = computeGroupRangeMod(attackers, targetShip);
             const velocityMod = computeGroupVelocityMod(attackers, targetShip);
-            const impossible =
-              lookupGunCombat(odds, 6 - rangeMod - velocityMod).type === 'none';
-            const warning = impossible ? ' · No damage possible' : '';
+            const totalMod = rangeMod + velocityMod;
+            let hitRolls = 0;
+            let minHitDie: number | null = null;
+            for (let die = 1; die <= 6; die++) {
+              if (lookupGunCombat(odds, die - totalMod).type !== 'none') {
+                hitRolls++;
+                if (minHitDie === null) minHitDie = die;
+              }
+            }
+            const impossible = hitRolls === 0;
+            const hitPct = Math.round((hitRolls / 6) * 100);
+            const hitText = impossible
+              ? 'No damage possible'
+              : `Hit ${minHitDie}+ (${hitPct}%)`;
+            const canCounterFire =
+              targetShip.lifecycle !== 'destroyed' &&
+              targetShip.lifecycle !== 'landed' &&
+              targetShip.damage.disabledTurns === 0 &&
+              !targetShip.resuppliedThisTurn &&
+              (SHIP_STATS[targetShip.type]?.combat ?? 0) > 0 &&
+              !(state.combatCounterattackedThisPhase ?? []).includes(
+                targetShip.id,
+              );
+            const counterHint = canCounterFire ? ' · Counter-fire' : '';
 
             return {
-              label: `Target: ${SHIP_STATS[targetShip.type].name} · ${odds} · range −${rangeMod} · speed −${velocityMod}${warning}`,
+              label: `Target: ${SHIP_STATS[targetShip.type].name} · ${odds} · range −${rangeMod} · speed −${velocityMod} · ${hitText}${counterHint}`,
               impossible,
             };
           })()

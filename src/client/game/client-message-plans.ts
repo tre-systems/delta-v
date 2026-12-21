@@ -102,6 +102,8 @@ export type ClientMessagePlan =
         phase: Phase;
         activePlayer: PlayerId;
       };
+      state?: GameState;
+      shouldTransition: boolean;
     }
   | {
       kind: 'chat';
@@ -227,6 +229,8 @@ export const deriveClientMessagePlan = (
           : {}),
         expected: msg.expected,
         actual: msg.actual,
+        ...(msg.state !== undefined ? { state: msg.state } : {}),
+        shouldTransition: currentState !== 'playing_movementAnim',
       };
     case 'chat':
       return { kind: 'chat', playerId: msg.playerId, text: msg.text };

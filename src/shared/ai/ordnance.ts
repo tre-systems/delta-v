@@ -449,7 +449,7 @@ const pickTorpedoInterceptVector = (
   ship: Ship,
   enemy: Ship,
   map: SolarSystemMap,
-): { direction: number; steps: 1 | 2 } | null => {
+): { direction: number; steps: 1 | 2; turns: number } | null => {
   let best: { direction: number; steps: 1 | 2; turns: number } | null = null;
 
   for (let direction = 0; direction < 6; direction++) {
@@ -476,7 +476,7 @@ const pickTorpedoInterceptVector = (
     }
   }
 
-  return best ? { direction: best.direction, steps: best.steps } : null;
+  return best;
 };
 
 export const evaluateOrdnanceLaunchIntercept = (
@@ -1012,10 +1012,37 @@ export const aiOrdnance = (
       }
     }
 
+    const enemySpeed = hexVecLength(bestEnemy.velocity);
+    const minEnemyDist = Math.min(bestEnemyCurrentDist, bestEnemyPredictedDist);
+    const targetStationaryOrDisabled =
+      bestEnemy.damage.disabledTurns > 0 || enemySpeed === 0;
+    const targetConstrainedForTorpedo =
+      targetStationaryOrDisabled ||
+      bestEnemy.fuel <= 3 ||
+      (bestEnemy.passengersAboard ?? 0) > 0;
+    const torpedoDisciplineOk =
+      torpedoVector !== null &&
+      (difficulty === 'easy' ||
+        torpedoVector.turns <= 1 ||
+        (torpedoVector.turns === 2 &&
+          (difficulty === 'normal' ||
+            bestEnemyCurrentDist <= 4 ||
+            targetConstrainedForTorpedo)) ||
+        (torpedoVector.turns === 3 &&
+          targetConstrainedForTorpedo &&
+          (state.turnNumber > 2 ||
+            bestEnemy.damage.disabledTurns > 0 ||
+            minEnemyDist <= 5)) ||
+        (torpedoVector.turns === 4 &&
+          state.turnNumber > 2 &&
+          targetStationaryOrDisabled &&
+          minEnemyDist <= 8));
+
     if (
       strategicTargetForObjectiveDuel &&
       Math.min(bestEnemyCurrentDist, bestEnemyPredictedDist) <= torpedoRange &&
-      canLaunchTorpedo
+      canLaunchTorpedo &&
+      torpedoDisciplineOk
     ) {
       const bestDir = torpedoVector?.direction ?? 0;
       appendLaunchPlan(

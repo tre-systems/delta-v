@@ -78,7 +78,7 @@ export const deriveTrainingMovementFeedback = (
   }
 
   if (movement.outcome === 'crash') {
-    return 'Flight coach: That course crashed. Before confirming, use Undo whenever the course summary warns CRASH.';
+    return 'Flight coach: That course crashed. Before confirming, use Undo whenever the dashed route warns CRASH.';
   }
 
   const beforeDistance = hexDistance(movement.from, target);

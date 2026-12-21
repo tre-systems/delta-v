@@ -138,21 +138,23 @@ export const renderGravityIndicators = (
     const target = hexToPixel(hexAdd(coord, dir), hexSize);
     ctx.strokeStyle =
       hex.gravity.strength === 'weak'
-        ? 'rgba(120, 164, 255, 0.2)'
-        : 'rgba(130, 178, 255, 0.34)';
+        ? 'rgba(155, 192, 255, 0.36)'
+        : 'rgba(130, 188, 255, 0.5)';
     ctx.shadowColor =
       hex.gravity.strength === 'weak'
-        ? 'rgba(120, 164, 255, 0.18)'
-        : 'rgba(130, 178, 255, 0.35)';
+        ? 'rgba(155, 192, 255, 0.24)'
+        : 'rgba(130, 188, 255, 0.42)';
     ctx.shadowBlur = hex.gravity.strength === 'weak' ? 2 : 4;
+    ctx.setLineDash(hex.gravity.strength === 'weak' ? [3, 3] : []);
     ctx.lineWidth = screenLineWidth(
-      hex.gravity.strength === 'weak' ? 1.2 : 1.35,
+      hex.gravity.strength === 'weak' ? 1.3 : 1.5,
       zoom,
     );
     ctx.beginPath();
     ctx.moveTo(p.x, p.y);
     ctx.lineTo(p.x + (target.x - p.x) * 0.4, p.y + (target.y - p.y) * 0.4);
     ctx.stroke();
+    ctx.setLineDash([]);
     const ax = p.x + (target.x - p.x) * 0.4;
     const ay = p.y + (target.y - p.y) * 0.4;
     const angle = Math.atan2(target.y - p.y, target.x - p.x);
@@ -216,8 +218,8 @@ export const renderBodies = (
     ctx.beginPath();
     ctx.arc(p.x, p.y, r, 0, Math.PI * 2);
     ctx.fill();
-    ctx.fillStyle = 'rgba(245, 248, 255, 0.88)';
-    ctx.font = scaledFont('600 13px var(--font-display), sans-serif', zoom);
+    ctx.fillStyle = 'rgba(245, 248, 255, 0.9)';
+    ctx.font = scaledFont('600 13px "Space Grotesk", sans-serif', zoom);
     ctx.textAlign = 'center';
     ctx.fillText(view.label, p.x, view.labelY);
   }

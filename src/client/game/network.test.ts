@@ -51,6 +51,68 @@ describe('game-client-network', () => {
     );
   });
 
+  it('maps every phase on reconnect for active player, inactive player, and spectator', () => {
+    const map = buildSolarSystemMap();
+    const baseState = createGameOrThrow(
+      SCENARIOS.duel,
+      map,
+      asGameId('NET3'),
+      findBaseHex,
+    );
+    const active = baseState.activePlayer;
+    const inactive = 1 - active;
+
+    expect(
+      deriveGameStartClientState({ ...baseState, phase: 'waiting' }, active),
+    ).toBe('waitingForOpponent');
+    expect(
+      deriveGameStartClientState({ ...baseState, phase: 'waiting' }, -1),
+    ).toBe('waitingForOpponent');
+
+    expect(
+      deriveGameStartClientState({ ...baseState, phase: 'ordnance' }, active),
+    ).toBe('playing_ordnance');
+    expect(
+      deriveGameStartClientState({ ...baseState, phase: 'ordnance' }, inactive),
+    ).toBe('playing_opponentTurn');
+    expect(
+      deriveGameStartClientState({ ...baseState, phase: 'ordnance' }, -1),
+    ).toBe('playing_opponentTurn');
+
+    expect(
+      deriveGameStartClientState({ ...baseState, phase: 'combat' }, active),
+    ).toBe('playing_combat');
+    expect(
+      deriveGameStartClientState({ ...baseState, phase: 'combat' }, inactive),
+    ).toBe('playing_opponentTurn');
+    expect(
+      deriveGameStartClientState({ ...baseState, phase: 'combat' }, -1),
+    ).toBe('playing_opponentTurn');
+
+    expect(
+      deriveGameStartClientState({ ...baseState, phase: 'logistics' }, active),
+    ).toBe('playing_logistics');
+    expect(
+      deriveGameStartClientState(
+        { ...baseState, phase: 'logistics' },
+        inactive,
+      ),
+    ).toBe('playing_opponentTurn');
+    expect(
+      deriveGameStartClientState({ ...baseState, phase: 'logistics' }, -1),
+    ).toBe('playing_opponentTurn');
+
+    expect(
+      deriveGameStartClientState({ ...baseState, phase: 'gameOver' }, active),
+    ).toBe('gameOver');
+    expect(
+      deriveGameStartClientState({ ...baseState, phase: 'gameOver' }, inactive),
+    ).toBe('gameOver');
+    expect(
+      deriveGameStartClientState({ ...baseState, phase: 'gameOver' }, -1),
+    ).toBe('gameOver');
+  });
+
   it('caps reconnect backoff at eight seconds', () => {
     expect(getReconnectDelayMs(1)).toBe(1000);
     expect(getReconnectDelayMs(2)).toBe(2000);

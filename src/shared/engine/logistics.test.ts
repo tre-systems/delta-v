@@ -528,20 +528,20 @@ describe('processLogistics', () => {
     const result = processLogistics(state, 0, [transfer], map);
     expect('error' in result).toBe(true);
   });
-  it('transfers cargo between ships', () => {
+  it('transfers cargo between ships (consumes source free capacity, restores target ordnance capacity)', () => {
     const source = makeShip({
       id: asShipId('s1'),
       type: 'frigate',
       owner: 0,
       originalOwner: 0,
-      cargoUsed: 5,
+      cargoUsed: 10,
     });
     const target = makeShip({
       id: asShipId('s2'),
       type: 'corvette',
       owner: 0,
       originalOwner: 0,
-      cargoUsed: 0,
+      cargoUsed: 5,
     });
     const state = makeState([source, target]);
     const transfer: TransferOrder = {
@@ -555,8 +555,8 @@ describe('processLogistics', () => {
     if (!('error' in result)) {
       const src = must(result.state.ships.find((s) => s.id === 's1'));
       const tgt = must(result.state.ships.find((s) => s.id === 's2'));
-      expect(src.cargoUsed).toBe(3);
-      expect(tgt.cargoUsed).toBe(2);
+      expect(src.cargoUsed).toBe(12);
+      expect(tgt.cargoUsed).toBe(3);
     }
   });
   it('transfers passengers when passenger rescue is enabled', () => {
@@ -624,21 +624,21 @@ describe('processLogistics', () => {
     const result = processLogistics(state, 0, [transfer], map);
     expect('error' in result).toBe(true);
   });
-  it('counts passengers toward target cargo capacity for cargo transfers', () => {
+  it('counts passengers toward source free cargo capacity for cargo transfers', () => {
     const source = makeShip({
       id: asShipId('s1'),
-      type: 'frigate',
-      owner: 0,
-      originalOwner: 0,
-      cargoUsed: 10,
-    });
-    const target = makeShip({
-      id: asShipId('s2'),
       type: 'corvette',
       owner: 0,
       originalOwner: 0,
       cargoUsed: 0,
       passengersAboard: 4,
+    });
+    const target = makeShip({
+      id: asShipId('s2'),
+      type: 'frigate',
+      owner: 0,
+      originalOwner: 0,
+      cargoUsed: 10,
     });
     const state = makeState([source, target]);
     const transfer: TransferOrder = {
@@ -839,5 +839,91 @@ describe('skipLogistics', () => {
     const state = makeState([makeShip()]);
     const result = skipLogistics(state, 1, map);
     expect('error' in result).toBe(true);
+  });
+});
+
+describe('Wave 1B logistics cargo conservation and validation guards', () => {
+  it('prevents reducing target cargoUsed below carried orbital base mass (50)', () => {
+    const source = makeShip({
+      id: asShipId('s1'),
+      type: 'transport',
+      owner: 0,
+      originalOwner: 0,
+      cargoUsed: 0,
+    });
+    const target = makeShip({
+      id: asShipId('s2'),
+      type: 'transport',
+      owner: 0,
+      originalOwner: 0,
+      baseStatus: 'carryingBase',
+      cargoUsed: 50,
+    });
+    const state = makeState([source, target]);
+    expect(getTransferEligiblePairs(state, 0)[0]?.canTransferCargo).toBeFalsy();
+
+    const result = processLogistics(
+      state,
+      0,
+      [
+        {
+          sourceShipId: asShipId('s1'),
+          targetShipId: asShipId('s2'),
+          transferType: 'cargo',
+          amount: 10,
+        },
+      ],
+      map,
+    );
+    expect('error' in result).toBe(true);
+  });
+
+  it('rejects self-transfers and transfers from emplaced orbital bases', () => {
+    const ship = makeShip({
+      id: asShipId('s1'),
+      type: 'frigate',
+      owner: 0,
+      originalOwner: 0,
+      cargoUsed: 10,
+    });
+    const emplaced = makeShip({
+      id: asShipId('ob1'),
+      type: 'orbitalBase',
+      owner: 0,
+      originalOwner: 0,
+      baseStatus: 'emplaced',
+      cargoUsed: 0,
+    });
+    const state = makeState([ship, emplaced]);
+
+    const selfResult = processLogistics(
+      state,
+      0,
+      [
+        {
+          sourceShipId: asShipId('s1'),
+          targetShipId: asShipId('s1'),
+          transferType: 'cargo',
+          amount: 5,
+        },
+      ],
+      map,
+    );
+    expect('error' in selfResult).toBe(true);
+
+    const emplacedResult = processLogistics(
+      state,
+      0,
+      [
+        {
+          sourceShipId: asShipId('ob1'),
+          targetShipId: asShipId('s1'),
+          transferType: 'cargo',
+          amount: 5,
+        },
+      ],
+      map,
+    );
+    expect('error' in emplacedResult).toBe(true);
   });
 });

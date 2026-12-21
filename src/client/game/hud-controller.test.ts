@@ -69,6 +69,7 @@ describe('hud-controller', () => {
 
     expect(ui.updateHUD).toHaveBeenCalledWith(
       expect.objectContaining({
+        phase: 'movement',
         statusOverrideText: 'Ships moving...',
         suppressActionButtons: true,
       }),

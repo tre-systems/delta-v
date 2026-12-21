@@ -15,8 +15,13 @@ interface TurnTelemetryDeps {
 
 export interface TurnTelemetryTracker {
   getLastLoggedTurn: () => number;
+  getLastLoggedActivePlayer: () => number | null;
   onStateChanged: (prevState: ClientState, nextState: ClientState) => void;
-  onTurnLogged: (turnNumber: number, context: TurnTelemetryContext) => void;
+  onTurnLogged: (
+    turnNumber: number,
+    context: TurnTelemetryContext,
+    activePlayer?: number,
+  ) => void;
   reset: () => void;
 }
 
@@ -29,9 +34,14 @@ export const createTurnTelemetryTracker = ({
   let phaseDurations: Record<string, number> = {};
   let lastTurnNumber = -1;
   let lastLoggedTurn = -1;
+  let lastLoggedActivePlayer: number | null = null;
 
   const getLastLoggedTurn = (): number => {
     return lastLoggedTurn;
+  };
+
+  const getLastLoggedActivePlayer = (): number | null => {
+    return lastLoggedActivePlayer;
   };
 
   const recordPhaseDuration = (prevState: ClientState): void => {
@@ -95,8 +105,9 @@ export const createTurnTelemetryTracker = ({
   const onTurnLogged = (
     turnNumber: number,
     context: TurnTelemetryContext,
+    activePlayer?: number,
   ): void => {
-    if (lastTurnNumber > 0) {
+    if (lastTurnNumber > 0 && turnNumber !== lastTurnNumber) {
       emitTurnCompleted(context);
       turnStartedAt = now();
     } else if (turnStartedAt === null) {
@@ -105,6 +116,9 @@ export const createTurnTelemetryTracker = ({
 
     lastTurnNumber = turnNumber;
     lastLoggedTurn = turnNumber;
+    if (activePlayer !== undefined) {
+      lastLoggedActivePlayer = activePlayer;
+    }
   };
 
   const reset = (): void => {
@@ -113,10 +127,12 @@ export const createTurnTelemetryTracker = ({
     phaseDurations = {};
     lastTurnNumber = -1;
     lastLoggedTurn = -1;
+    lastLoggedActivePlayer = null;
   };
 
   return {
     getLastLoggedTurn,
+    getLastLoggedActivePlayer,
     onStateChanged,
     onTurnLogged,
     reset,

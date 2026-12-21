@@ -97,6 +97,9 @@ export interface GameState {
   turnNumber: number;
   phase: Phase;
   activePlayer: PlayerId;
+  // First player to act on turn 1 (defaults to 0 when omitted on legacy states).
+  // `turnNumber` increments when control returns to this player.
+  startingPlayer?: PlayerId;
   ships: Ship[];
   ordnance: Ordnance[];
   pendingAstrogationOrders: AstrogationOrder[] | null;
@@ -109,6 +112,9 @@ export interface GameState {
   // Tracks partially allocated split-fire groups during sequential combat.
   // A group is retained until its declared strength has all been allocated.
   combatAttackGroupsThisPhase?: CombatAttackGroupUsage[];
+  // Tracks defending ships that have already counterattacked during the
+  // current combat phase so no warship counterattacks more than once.
+  combatCounterattackedThisPhase?: ShipId[];
   players: [PlayerState, PlayerState];
   outcome: GameOutcome | null;
 }
@@ -489,6 +495,9 @@ export interface ScenarioRules {
   targetWinRequiresPassengers?: boolean;
   reinforcements?: Reinforcement[];
   fleetConversion?: FleetConversion;
+  // Optional turn cap after which a match resolves deterministically on
+  // scenario-specific tiebreakers rather than looping indefinitely.
+  maxTurns?: number;
   // Scenario-scoped AI scoring overrides. Only the listed fields are
   // replaced; everything else falls through to the base difficulty
   // config. Used by duel to reduce combat-closing pressure so the AI

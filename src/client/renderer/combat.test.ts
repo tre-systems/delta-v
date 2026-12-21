@@ -258,7 +258,7 @@ describe('renderer combat helpers', () => {
     };
 
     expect(formatCombatResult(asteroidResult, previousState)).toBe(
-      'frigate: asteroid [5] DISABLED 1T',
+      'Frigate: asteroid [5] DISABLED 1T',
     );
 
     expect(formatCombatResult(antiNukeResult, state)).toBe(

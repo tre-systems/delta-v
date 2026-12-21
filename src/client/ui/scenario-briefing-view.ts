@@ -33,7 +33,7 @@ const BRIEFING_BY_SCENARIO: Partial<Record<ScenarioKey, AsymmetricBriefing>> = {
   },
   blockade: {
     seats: [
-      'Slip the packet ship past the corvette and land it on Mars. You start with a head-start velocity — keep your speed up rather than fight; a corvette will outgun the packet in a straight exchange.',
+      'Slip the packet ship past the corvette and land it on Mars. You start with a head-start velocity and carry mines and cargo, while the corvette is a warship with deeper fuel reserves and overload bursts — keep your speed up and race for Mars.',
       'A packet ship is trying to break through to Mars. Intercept it before it can land. The packet starts faster than you do, so you need to maneuver into its path or shoot through the cone.',
     ],
   },
@@ -59,6 +59,7 @@ export interface ScenarioBriefingView {
     state: GameState,
     playerId: PlayerId,
     copyOverride?: ScenarioBriefingCopyOverride,
+    onDismiss?: () => void,
   ) => void;
   hide: () => void;
   dispose: () => void;
@@ -88,6 +89,7 @@ export const createScenarioBriefingView = (): ScenarioBriefingView => {
     'phaseAlert',
   ] as const;
   let returnFocusEl: HTMLElement | null = null;
+  let pendingOnDismiss: (() => void) | null = null;
 
   const setBackgroundInert = (inert: boolean): void => {
     for (const id of backgroundIds) {
@@ -95,7 +97,9 @@ export const createScenarioBriefingView = (): ScenarioBriefingView => {
     }
   };
 
-  const close = (): void => {
+  const closeInternal = (runOnDismiss: boolean): void => {
+    const callback = runOnDismiss ? pendingOnDismiss : null;
+    pendingOnDismiss = null;
     visibleSignal.value = false;
     setBackgroundInert(false);
     const restoreTarget = returnFocusEl;
@@ -103,7 +107,11 @@ export const createScenarioBriefingView = (): ScenarioBriefingView => {
     if (restoreTarget && document.contains(restoreTarget)) {
       queueMicrotask(() => restoreTarget.focus({ preventScroll: true }));
     }
+    callback?.();
   };
+
+  const dismiss = (): void => closeInternal(true);
+  const hideBriefing = (): void => closeInternal(false);
 
   withScope(scope, () => {
     effect(() => {
@@ -117,23 +125,29 @@ export const createScenarioBriefingView = (): ScenarioBriefingView => {
       }
     });
 
-    listen(startBtn, 'click', close);
+    listen(startBtn, 'click', dismiss);
     listen(briefingEl, 'click', (event) => {
       if (event.target === briefingEl) {
-        close();
+        dismiss();
       }
     });
     listen(briefingEl, 'keydown', (event) => {
       const keyEvent = event as KeyboardEvent;
       if (keyEvent.key === 'Escape') {
         keyEvent.preventDefault();
-        close();
+        dismiss();
+        return;
+      }
+      if (keyEvent.key === 'Tab') {
+        keyEvent.preventDefault();
+        startBtn.focus({ preventScroll: true });
       }
     });
   });
 
   return {
-    show: (state, playerId, copyOverride) => {
+    show: (state, playerId, copyOverride, onDismiss) => {
+      pendingOnDismiss = onDismiss ?? null;
       const scenarioKey = isValidScenario(state.scenario)
         ? state.scenario
         : null;
@@ -160,8 +174,9 @@ export const createScenarioBriefingView = (): ScenarioBriefingView => {
       setBackgroundInert(true);
       visibleSignal.value = true;
     },
-    hide: close,
+    hide: hideBriefing,
     dispose: () => {
+      pendingOnDismiss = null;
       setBackgroundInert(false);
       document.body.classList.remove('scenario-briefing-active');
       scope.dispose();

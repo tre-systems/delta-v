@@ -164,4 +164,39 @@ describe('game client navigation helpers', () => {
     expect(deg).not.toBeNull();
     expect(typeof deg).toBe('number');
   });
+
+  it('does not leak unrevealed Escape fugitive position to Enforcers on the local compass', () => {
+    const map = buildSolarSystemMap();
+    const fugitive = createShip({
+      id: asShipId('p0s0'),
+      owner: 0,
+      originalOwner: 0,
+      position: { q: 3, r: -4 },
+      detected: true,
+      identity: { hasFugitives: true, revealed: false },
+    });
+    const enforcer = createShip({
+      id: asShipId('p1s0'),
+      owner: 1,
+      originalOwner: 1,
+      position: { q: 1, r: -3 },
+      detected: true,
+    });
+    const state = createState([fugitive, enforcer]);
+    state.scenarioRules.hiddenIdentityInspection = true;
+
+    // Enforcer must not get a bearing to an unrevealed fugitive even when detected.
+    expect(getObjectiveBearingTargetHex(state, 1, map, enforcer)).toBeNull();
+
+    // Pilgrims (owner 0) still know where their own fugitive is if not escapeWins.
+    expect(getObjectiveBearingTargetHex(state, 0, map, fugitive)).toEqual(
+      fugitive.position,
+    );
+
+    // Once inspection reveals the fugitive, Enforcers get the bearing.
+    fugitive.identity = { hasFugitives: true, revealed: true };
+    expect(getObjectiveBearingTargetHex(state, 1, map, enforcer)).toEqual(
+      fugitive.position,
+    );
+  });
 });

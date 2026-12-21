@@ -40,7 +40,13 @@ export const allowedActionTypesForPhase = (
     case 'ordnance':
       return new Set(['ordnance', 'skipOrdnance', 'emplaceBase']);
     case 'combat':
-      return new Set(['beginCombat', 'combat', 'skipCombat']);
+      return new Set([
+        'beginCombat',
+        'combat',
+        'combatSingle',
+        'endCombat',
+        'skipCombat',
+      ]);
     case 'logistics':
       return new Set(['logistics', 'skipLogistics']);
     case 'gameOver':

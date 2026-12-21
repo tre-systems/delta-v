@@ -114,9 +114,7 @@ test.describe('single-player smoke tests', () => {
 
     await page.click('[data-testid="confirmBtn"]');
 
-    await expect
-      .poll(async () => page.locator('[data-testid="phaseInfo"]').textContent())
-      .toContain("OPPONENT'S TURN");
+    await expect(page.locator('#turnInfo')).toHaveText('Turn 2');
     await expect(page.locator('[data-testid="fuelGauge"]')).toContainText(
       '19/20',
     );

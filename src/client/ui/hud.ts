@@ -140,8 +140,8 @@ const getAstrogationStatusText = (
 
   if (ctx.multipleShipsAlive) {
     return isMobile
-      ? `Set burn or skip (S)${progress}`
-      : `Set burn or skip ship (S)${progress}`;
+      ? `Set burn or skip (X)${progress}`
+      : `Set burn or skip ship (X)${progress}`;
   }
 
   return isMobile ? 'Set burn' : 'Set burn or confirm (Enter)';
@@ -229,11 +229,11 @@ const getOrdnanceStatusText = (input: HUDInput, isMobile: boolean): string => {
   if (summary.ready.length === 0 && summary.blocked.length === 0) {
     return isMobile
       ? 'No ordnance actions available'
-      : 'No ordnance actions available \u00b7 press Skip (S)';
+      : 'No ordnance actions available \u00b7 press Skip (X)';
   }
 
   if (summary.ready.length === 0) {
-    segments.push(isMobile ? 'Press SKIP' : 'Press Skip (S)');
+    segments.push(isMobile ? 'Press SKIP' : 'Press Skip (X)');
   } else if (launchTorpedoState.visible && !launchTorpedoState.disabled) {
     segments.push(
       isMobile
@@ -325,11 +325,16 @@ export const buildHUDView = (input: HUDInput): HUDView => {
       ? objectiveBearingDeg
       : null;
 
-  const phaseText = isSpectator
-    ? `P${activePlayer + 1} ${phase.toUpperCase()}`
-    : isMyTurn
-      ? phase.toUpperCase()
-      : "OPPONENT'S TURN";
+  const phaseText =
+    phase === 'movement'
+      ? isSpectator
+        ? `P${activePlayer + 1} MOVEMENT`
+        : 'MOVEMENT'
+      : isSpectator
+        ? `P${activePlayer + 1} ${phase.toUpperCase()}`
+        : isMyTurn
+          ? phase.toUpperCase()
+          : "OPPONENT'S TURN";
 
   return {
     turnText: `Turn ${turn}`,

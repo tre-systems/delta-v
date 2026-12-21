@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { SHIP_STATS } from '../constants';
 import { asHexKey, HEX_DIRECTIONS } from '../hex';
 import { asShipId } from '../ids';
-import { buildSolarSystemMap } from '../map-data';
+import { buildSolarSystemMap, findBaseHex } from '../map-data';
 import type { GameState, Ordnance, Ship } from '../types';
 import {
   canLaunchOrdnance,
@@ -17,6 +17,7 @@ import {
   hasOrdnanceCapacity,
   isOrderableShip,
   isPlanetaryDefenseEnabled,
+  LANDING_ORDNANCE_ERROR,
   playerControlsBase,
   RESUPPLY_ORDNANCE_ERROR,
   shuffle,
@@ -677,8 +678,8 @@ describe('isOrderableShip', () => {
     expect(isOrderableShip(makeShip({ baseStatus: 'emplaced' }))).toBe(false);
   });
 
-  it('returns false for captured ships', () => {
-    expect(isOrderableShip(makeShip({ control: 'captured' }))).toBe(false);
+  it('returns true for captured ships', () => {
+    expect(isOrderableShip(makeShip({ control: 'captured' }))).toBe(true);
   });
 
   it('returns true for disabled ships', () => {
@@ -687,7 +688,144 @@ describe('isOrderableShip', () => {
     );
   });
 
-  it('returns true for surrendered ships', () => {
-    expect(isOrderableShip(makeShip({ control: 'surrendered' }))).toBe(true);
+  it('returns false for surrendered ships', () => {
+    expect(isOrderableShip(makeShip({ control: 'surrendered' }))).toBe(false);
+  });
+});
+
+describe('Wave 1B ordnance capacity, landing/resupply gating, and disabled unification', () => {
+  it('accounts for passengersAboard in hasOrdnanceCapacity and validateShipOrdnanceLaunch', () => {
+    // Corvette cargo is 5; with 4 passengers aboard only 1 free cargo remains (mine needs 10).
+    const crowded = makeShip({
+      type: 'corvette',
+      cargoUsed: 0,
+      passengersAboard: 4,
+    });
+    expect(hasOrdnanceCapacity(crowded)).toBe(false);
+    expect(errorMessage(validateShipOrdnanceLaunch(crowded, 'mine'))).toContain(
+      'Not enough cargo',
+    );
+  });
+
+  it('rejects ordnance launch when committed move lands or resupplies at an orbital base', () => {
+    const map = buildSolarSystemMap();
+    const marsBase = findBaseHex(map, 'Mars');
+    if (!marsBase) throw new Error('expected Mars base');
+
+    const landingShipPos = { q: marsBase.q, r: marsBase.r + 1 };
+    const landingShip = makeShip({
+      id: asShipId('lander'),
+      type: 'frigate',
+      owner: 0,
+      position: landingShipPos,
+      velocity: { dq: 0, dr: -1 },
+      pendingGravityEffects: [
+        {
+          hex: landingShipPos,
+          direction: 3,
+          bodyName: 'Mars',
+          strength: 'full',
+          ignored: false,
+        },
+      ],
+    });
+    const friendlyLandingErr = validateOrdnanceLaunch(
+      {
+        scenarioRules: {},
+        pendingAstrogationOrders: [
+          { shipId: landingShip.id, burn: null, overload: null, land: true },
+        ],
+        players: [
+          {
+            ...defaultTestPlayers[0],
+            bases: [
+              `${marsBase.q},${marsBase.r}` as never,
+              `${landingShipPos.q},${landingShipPos.r}` as never,
+            ],
+          },
+          defaultTestPlayers[1],
+        ],
+        destroyedBases: [],
+        ships: [landingShip],
+      },
+      landingShip,
+      'torpedo',
+      map,
+    );
+    expect(errorMessage(friendlyLandingErr)).toBe(RESUPPLY_ORDNANCE_ERROR);
+
+    const neutralLandingErr = validateOrdnanceLaunch(
+      {
+        scenarioRules: {},
+        pendingAstrogationOrders: [
+          { shipId: landingShip.id, burn: null, overload: null, land: true },
+        ],
+        players: defaultTestPlayers,
+        destroyedBases: [],
+        ships: [landingShip],
+      },
+      landingShip,
+      'torpedo',
+      map,
+    );
+    expect(errorMessage(neutralLandingErr)).toBe(LANDING_ORDNANCE_ERROR);
+
+    // Orbital base resupply this turn blocks BOTH the ship and the orbital base.
+    const ob = makeShip({
+      id: asShipId('ob1'),
+      type: 'orbitalBase',
+      owner: 0,
+      baseStatus: 'emplaced',
+      position: { q: 12, r: 10 },
+      velocity: { dq: 1, dr: 0 },
+    });
+    const resupplyingShip = makeShip({
+      id: asShipId('f1'),
+      type: 'frigate',
+      owner: 0,
+      position: { q: 11, r: 10 },
+      velocity: { dq: 1, dr: 0 },
+    });
+    const obState = {
+      scenarioRules: {},
+      pendingAstrogationOrders: [
+        { shipId: resupplyingShip.id, burn: null, overload: null },
+      ],
+      players: defaultTestPlayers,
+      destroyedBases: [],
+      ships: [ob, resupplyingShip],
+    };
+    expect(
+      errorMessage(
+        validateOrdnanceLaunch(obState, resupplyingShip, 'torpedo', map),
+      ),
+    ).toBe(RESUPPLY_ORDNANCE_ERROR);
+    expect(
+      errorMessage(validateOrdnanceLaunch(obState, ob, 'torpedo', map)),
+    ).toBe(RESUPPLY_ORDNANCE_ERROR);
+  });
+
+  it('unifies disabled ordnance launch checks around operatesAtD1 && disabledTurns <= 1', () => {
+    const disabledDreadnaught = makeShip({
+      type: 'dreadnaught',
+      damage: { disabledTurns: 1 },
+    });
+    expect(canLaunchOrdnance(disabledDreadnaught)).toBe(false);
+    expect(
+      errorMessage(validateShipOrdnanceLaunch(disabledDreadnaught, 'torpedo')),
+    ).toContain('disabled');
+
+    const d1Base = makeShip({
+      type: 'orbitalBase',
+      damage: { disabledTurns: 1 },
+    });
+    expect(canLaunchOrdnance(d1Base)).toBe(true);
+    expect(validateShipOrdnanceLaunch(d1Base, 'torpedo')).toBeNull();
+
+    const surrendered = makeShip({ control: 'surrendered' });
+    expect(canLaunchOrdnance(surrendered)).toBe(false);
+    expect(
+      errorMessage(validateShipOrdnanceLaunch(surrendered, 'torpedo')),
+    ).toContain('Surrendered');
   });
 });

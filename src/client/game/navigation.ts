@@ -150,7 +150,7 @@ export const getObjectiveBearingTargetHex = (
       return null;
     }
 
-    if (fugitive.owner === playerId || fugitive.detected) {
+    if (fugitive.owner === playerId || fugitive.identity?.revealed) {
       return fugitive.position;
     }
 

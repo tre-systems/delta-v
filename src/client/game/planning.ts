@@ -200,6 +200,7 @@ export interface PlanningStore extends PlanningState {
     shipId: string,
     burn: number | null,
     clearOverload?: boolean,
+    syntheticLanding?: boolean,
   ) => void;
   setShipOverload: (shipId: string, direction: number | null) => void;
   setShipLanding: (shipId: string, landing: boolean) => void;
@@ -275,6 +276,7 @@ export type CombatPlanningStore = CombatPlanningView &
 
 export const createPlanningStore = (): PlanningStore => {
   const revisionSignal = signal(0);
+  const syntheticLandingBurns = new Set<string>();
 
   const notifyPlanningChanged = (): void => {
     revisionSignal.update((n) => n + 1);
@@ -364,6 +366,7 @@ export const createPlanningStore = (): PlanningStore => {
     },
     clearShipPlanning: (shipId: string): void => {
       planningStore.burns.delete(shipId);
+      syntheticLandingBurns.delete(shipId);
       planningStore.overloads.delete(shipId);
       planningStore.landingShips.delete(shipId);
       planningStore.weakGravityChoices.delete(shipId);
@@ -401,8 +404,14 @@ export const createPlanningStore = (): PlanningStore => {
       shipId: string,
       burn: number | null,
       clearOverload = false,
+      syntheticLanding = false,
     ): void => {
       planningStore.burns.set(shipId, burn);
+      if (syntheticLanding) {
+        syntheticLandingBurns.add(shipId);
+      } else {
+        syntheticLandingBurns.delete(shipId);
+      }
 
       if (clearOverload) {
         planningStore.overloads.delete(shipId);
@@ -418,6 +427,10 @@ export const createPlanningStore = (): PlanningStore => {
         planningStore.landingShips.add(shipId);
       } else {
         planningStore.landingShips.delete(shipId);
+        if (syntheticLandingBurns.has(shipId)) {
+          syntheticLandingBurns.delete(shipId);
+          planningStore.burns.delete(shipId);
+        }
       }
       notifyPlanningChanged();
     },
@@ -494,11 +507,11 @@ export const createPlanningStore = (): PlanningStore => {
     },
     setHoverHex: (hex: HexCoord | null): void => {
       planningStore.hoverHex = hex;
-      notifyPlanningChanged();
     },
   };
 
   function resetAstrogationState(): void {
+    syntheticLandingBurns.clear();
     Object.assign(planningStore, createAstrogationPlanningState());
   }
 

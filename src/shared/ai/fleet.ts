@@ -25,7 +25,7 @@ const COMBAT_FLEET_PRIORITIES: Record<
   AIDifficulty,
   readonly PurchasableShipType[]
 > = {
-  easy: ['corvette', 'corsair', 'packet', 'transport'],
+  easy: ['corvette', 'corsair', 'frigate', 'packet', 'transport'],
   normal: ['frigate', 'corsair', 'corvette', 'packet', 'transport'],
   hard: [
     'frigate',
@@ -66,7 +66,11 @@ const availablePurchaseShipTypes = (
       purchase !== 'orbitalBaseCargo',
   );
 
-const scoreCombatFleetPlan = (purchases: FleetPurchase[]): number => {
+const scoreCombatFleetPlan = (
+  purchases: FleetPurchase[],
+  difficulty: AIDifficulty,
+  wantsTanker: boolean,
+): number => {
   const shipTypes = purchases
     .filter(
       (purchase): purchase is Extract<FleetPurchase, { kind: 'ship' }> =>
@@ -75,38 +79,84 @@ const scoreCombatFleetPlan = (purchases: FleetPurchase[]): number => {
     .map((purchase) => purchase.shipType);
 
   const ships = shipTypes.map((shipType) => SHIP_STATS[shipType]);
-  const totalCombat = sumBy(ships, (stats) => stats.combat);
-  const totalCargo = sumBy(ships, (stats) => stats.cargo);
-  const totalFuel = sumBy(ships, (stats) =>
-    isUnlimited(stats.fuel) ? 30 : stats.fuel,
+  // Exclude unarmed defensive-only hulls (transports, tankers, liners) from
+  // combat strength and warship hull counts so the optimizer never buys
+  // unarmed civilian ships as cheap line warships.
+  const combatShips = ships.filter((stats) => !stats.defensiveOnly);
+  const totalCombat = sumBy(combatShips, (stats) => stats.combat);
+  const totalCargo = sumBy(combatShips, (stats) => stats.cargo);
+  const totalFuel = sumBy(combatShips, (stats) =>
+    isUnlimited(stats.fuel) ? 45 : stats.fuel,
   );
-  const hullCount = ships.length;
-  const overloadCount = sumBy(ships, (stats) => (stats.canOverload ? 1 : 0));
-  const torpedoCapableHullCount = sumBy(ships, (stats) =>
+  const combatHullCount = combatShips.length;
+  const overloadCount = sumBy(combatShips, (stats) =>
+    stats.canOverload ? 1 : 0,
+  );
+  const torpedoCapableHullCount = sumBy(combatShips, (stats) =>
     stats.canLaunchTorpedoes && stats.cargo >= ORDNANCE_MASS.torpedo ? 1 : 0,
   );
+  const dreadnaughtCount = shipTypes.filter(
+    (type) => type === 'dreadnaught',
+  ).length;
   const frigateCount = shipTypes.filter((type) => type === 'frigate').length;
   const corsairCount = shipTypes.filter((type) => type === 'corsair').length;
   const corvetteCount = shipTypes.filter((type) => type === 'corvette').length;
   const torchCount = shipTypes.filter((type) => type === 'torch').length;
+  const tankerCount = shipTypes.filter((type) => type === 'tanker').length;
+  const civilianNonTankerCount = shipTypes.filter(
+    (type) => SHIP_STATS[type].defensiveOnly && type !== 'tanker',
+  ).length;
 
   let score =
     totalCombat * 24 +
-    hullCount * 30 +
+    combatHullCount * (difficulty === 'hard' ? 44 : 30) +
     totalCargo * 0.4 +
     totalFuel * 0.3 +
     overloadCount * 12 +
-    torpedoCapableHullCount * 70;
+    torpedoCapableHullCount * (difficulty === 'hard' ? 60 : 70);
 
-  if (hullCount < 5) {
-    score -= (5 - hullCount) * 75;
+  // Penalize unarmed civilian hulls bought without an orbital base.
+  if (civilianNonTankerCount > 0) {
+    score -= civilianNonTankerCount * 180;
   }
 
-  if (hullCount > 8) {
-    score -= (hullCount - 8) * 28;
+  // A single fleet tanker adds modest logistics endurance when paired with
+  // fuel-limited warships; extra tankers waste credits.
+  if (tankerCount > 0) {
+    score += wantsTanker && combatHullCount >= 3 ? 25 : -120;
+    if (tankerCount > 1) {
+      score -= (tankerCount - 1) * 160;
+    }
   }
 
-  if (frigateCount > 0 && corsairCount + corvetteCount > 0) {
+  // Value capital-ship capabilities that raw stat sums under-rate:
+  // Dreadnaughts keep firing 15 combat while disabled (operatesWhileDisabled);
+  // Torch ships have unlimited fuel for deep-system pursuit and never stall.
+  // Require enough escort hulls so the fleet isn't a lone capital ship.
+  if (dreadnaughtCount === 1 && combatHullCount >= 6) {
+    score += difficulty === 'hard' ? 820 : 120;
+  } else if (dreadnaughtCount > 0 && combatHullCount <= 4) {
+    score -= 160;
+  }
+
+  if (torchCount === 1 && combatHullCount >= 5) {
+    score += difficulty === 'hard' ? 320 : 560;
+  } else if (torchCount > 0 && combatHullCount <= 2) {
+    score -= 120;
+  }
+
+  if (combatHullCount < 5) {
+    score -= (5 - combatHullCount) * 75;
+  }
+
+  if (combatHullCount > 9) {
+    score -= (combatHullCount - 9) * 32;
+  }
+
+  if (
+    (frigateCount > 0 || dreadnaughtCount > 0) &&
+    corsairCount + corvetteCount > 0
+  ) {
     score += 35;
   }
 
@@ -122,11 +172,7 @@ const scoreCombatFleetPlan = (purchases: FleetPurchase[]): number => {
     score -= (corvetteCount - 5) * 14;
   }
 
-  if (torchCount > 0 && hullCount === 1) {
-    score -= 120;
-  }
-
-  if (torpedoCapableHullCount === 0 && hullCount > 0) {
+  if (torpedoCapableHullCount === 0 && combatHullCount > 0) {
     score -= 180;
   }
 
@@ -137,6 +183,7 @@ const buildOptimizedCombatFleetPurchases = (
   availableShipTypes: readonly PurchasableShipType[],
   difficulty: AIDifficulty,
   credits: number,
+  wantsTanker: boolean,
   getMaxCountOverride?: (shipType: PurchasableShipType) => number,
 ): FleetPurchase[] => {
   const purchasableTypes = [...availableShipTypes].sort(
@@ -166,7 +213,7 @@ const buildOptimizedCombatFleetPurchases = (
     remainingCredits: number,
     current: FleetPurchase[],
   ): void => {
-    const currentScore = scoreCombatFleetPlan(current);
+    const currentScore = scoreCombatFleetPlan(current, difficulty, wantsTanker);
 
     if (
       currentScore > bestScore ||
@@ -261,9 +308,11 @@ export const buildAIFleetPurchases = (
     ? OBJECTIVE_FLEET_PRIORITIES[difficulty]
     : COMBAT_FLEET_PRIORITIES[difficulty];
   const wantsTanker = deriveCapabilities(state.scenarioRules).logisticsEnabled;
-  const heavyCapitalFriendlyBattle =
-    !wantsTanker && !available.has('orbitalBaseCargo');
+  const heavyCapitalFriendlyBattle = remainingCredits >= 600;
+  // Easy uses its lighter priority-ordered doctrine instead of the full
+  // combinatorial optimizer so Easy / Normal / Hard build distinct fleets.
   const shouldUseCombatOptimizer =
+    difficulty !== 'easy' &&
     !usesObjectives &&
     (warshipOnlyCombatFleet ||
       remainingCredits >= 600 ||
@@ -271,6 +320,27 @@ export const buildAIFleetPurchases = (
 
   const cfg = AI_CONFIG[difficulty];
   const getMaxCount = (shipType: PurchasableShipType): number => {
+    if (difficulty === 'easy' && !usesObjectives) {
+      switch (shipType) {
+        case 'dreadnaught':
+        case 'torch':
+          return 0;
+        case 'corvette':
+          return 4;
+        case 'corsair':
+          return 3;
+        case 'frigate':
+          return 2;
+        case 'packet':
+          return 3;
+        case 'transport':
+          return 2;
+        case 'tanker':
+          return wantsTanker ? 1 : 0;
+        default:
+          return 1;
+      }
+    }
     switch (shipType) {
       case 'dreadnaught':
         return heavyCapitalFriendlyBattle ? cfg.maxDreadnaughts : 0;
@@ -279,7 +349,7 @@ export const buildAIFleetPurchases = (
       case 'tanker':
         return wantsTanker ? 1 : 0;
       case 'transport':
-        return usesObjectives || available.has('orbitalBaseCargo') ? 1 : 0;
+        return usesObjectives ? 1 : 0;
       default:
         return Number.POSITIVE_INFINITY;
     }
@@ -290,16 +360,29 @@ export const buildAIFleetPurchases = (
       availableShipTypes,
       difficulty,
       remainingCredits,
+      wantsTanker,
       (shipType) => {
         switch (shipType) {
           case 'corvette':
-            return 12;
+            return difficulty === 'normal'
+              ? remainingCredits <= 450
+                ? 3
+                : 4
+              : 12;
           case 'corsair':
-            return 8;
+            return difficulty === 'normal' ? 4 : 8;
           case 'frigate':
-            return 6;
+            // Normal caps frigates slightly tighter than Hard so mid-budget
+            // battles (fleetAction) also differentiate Normal vs Hard builds.
+            return difficulty === 'normal'
+              ? remainingCredits >= 800
+                ? 3
+                : remainingCredits >= 500
+                  ? 1
+                  : 1
+              : 6;
           case 'packet':
-            return available.has('orbitalBaseCargo') ? 1 : 0;
+            return 0;
           default:
             return getMaxCount(shipType);
         }

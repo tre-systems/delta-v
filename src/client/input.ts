@@ -152,8 +152,25 @@ export const getPinchDistance = (
   return Math.sqrt(dx * dx + dy * dy);
 };
 
-export const getWheelZoomFactor = (deltaY: number, ctrlKey: boolean): number =>
-  1 - deltaY * (ctrlKey ? 0.01 : 0.001);
+const WHEEL_LINE_PX = 32;
+const WHEEL_PAGE_PX = 400;
+const MIN_WHEEL_ZOOM_FACTOR = 0.25;
+const MAX_WHEEL_ZOOM_FACTOR = 4;
+
+export const getWheelZoomFactor = (
+  deltaY: number,
+  ctrlKey: boolean,
+  deltaMode = 0,
+): number => {
+  const pixelDeltaY =
+    deltaMode === 1
+      ? deltaY * WHEEL_LINE_PX
+      : deltaMode === 2
+        ? deltaY * WHEEL_PAGE_PX
+        : deltaY;
+  const raw = 1 - pixelDeltaY * (ctrlKey ? 0.01 : 0.001);
+  return Math.min(MAX_WHEEL_ZOOM_FACTOR, Math.max(MIN_WHEEL_ZOOM_FACTOR, raw));
+};
 
 export const resolveMinimapCameraTarget = ({
   map,
@@ -212,9 +229,8 @@ export const createInputHandler = (
 
   const handleMinimapClick = (screenX: number, screenY: number): boolean => {
     const rootStyles = getComputedStyle(document.documentElement);
-    const hudTopOffset = parseFloat(
-      rootStyles.getPropertyValue('--hud-top-offset') || '0',
-    );
+    const hudTopOffset =
+      parseFloat(rootStyles.getPropertyValue('--hud-top-offset')) || 0;
     const replayBarRect = document.body.classList.contains('replay-bar-active')
       ? (document.getElementById('replayBar')?.getBoundingClientRect() ?? null)
       : null;
@@ -324,6 +340,7 @@ export const createInputHandler = (
   withScope(scope, () => {
     listen(canvas, 'mousedown', (event) => {
       const e = event as MouseEvent;
+      if (e.button !== 0) return;
       onPointerDown(e.clientX, e.clientY);
     });
 
@@ -334,6 +351,7 @@ export const createInputHandler = (
 
     listen(window, 'mouseup', (event) => {
       const e = event as MouseEvent;
+      if (e.button !== 0) return;
       onPointerUp(e.clientX, e.clientY, e.shiftKey);
     });
 
@@ -348,7 +366,7 @@ export const createInputHandler = (
       (event) => {
         const e = event as WheelEvent;
         e.preventDefault();
-        const factor = getWheelZoomFactor(e.deltaY, e.ctrlKey);
+        const factor = getWheelZoomFactor(e.deltaY, e.ctrlKey, e.deltaMode);
         camera.zoomAt(e.clientX, e.clientY, factor);
       },
       { passive: false },

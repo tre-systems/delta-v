@@ -187,6 +187,18 @@ export const createUIManager = (deps: UIManagerDeps) => {
 
   withScope(scope, () => {
     bindStaticButtonEvents(emit, (dispose) => scope.add(dispose));
+    const nextMissionBtn = document.getElementById('nextMissionBtn');
+    if (nextMissionBtn) {
+      scope.add(
+        listen(nextMissionBtn, 'click', () => {
+          emit({
+            type: 'startSinglePlayer',
+            scenario: 'duel',
+            difficulty: lobbyView.getAIDifficulty(),
+          });
+        }),
+      );
+    }
   });
 
   withScope(scope, () => {
@@ -260,6 +272,8 @@ export const createUIManager = (deps: UIManagerDeps) => {
     setMenuLoading: lobbyView.setMenuLoading,
     setWaitingState: lobbyView.setWaitingState,
     showScenarioBriefing: scenarioBriefingView.show,
+    hideScenarioBriefing: scenarioBriefingView.hide,
+    refreshMenuState: lobbyView.refreshMenuState,
     showMenu,
     showScenarioSelect,
     showFleetBuilding,

@@ -1,4 +1,5 @@
 import { must } from '../../shared/assert';
+import { SHIP_STATS } from '../../shared/constants';
 import type {
   CombatResult,
   GameState,
@@ -278,10 +279,12 @@ export const drawMovementEventsToastOverlay = (
   const alpha = getToastFadeAlpha(showUntil, now);
   ctx.save();
   ctx.globalAlpha = alpha;
-  let y = 60;
+  let y = 104;
   for (const ev of events) {
     const ship = gameState?.ships.find((s) => s.id === ev.shipId);
-    const shipName = ship ? ship.type : ev.shipId;
+    const shipName = ship
+      ? (SHIP_STATS[ship.type]?.name ?? ship.type)
+      : ev.shipId;
     const line = formatMovementEventToast(ev, shipName);
     if (!line) continue;
     ctx.font = 'bold 12px monospace';

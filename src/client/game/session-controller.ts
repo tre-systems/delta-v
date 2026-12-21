@@ -47,7 +47,11 @@ export interface LocalGameSessionDeps {
   }) => void;
   applyGameState: (state: GameState) => void;
   logScenarioBriefing: () => void;
-  showScenarioBriefing: (state: GameState, playerId: PlayerId) => void;
+  showScenarioBriefing: (
+    state: GameState,
+    playerId: PlayerId,
+    onDismiss?: () => void,
+  ) => void;
   setState: (state: ClientState) => void;
   runLocalAI: () => void;
 }
@@ -151,6 +155,7 @@ export interface ExitToMenuSessionDeps {
     | 'gameState'
     | 'isLocalGame'
     | 'latencyMs'
+    | 'localPlayerSide'
     | 'playerId'
     | 'reconnectOverlayState'
     | 'reconnectAttempts'
@@ -167,6 +172,8 @@ export interface ExitToMenuSessionDeps {
   resetTurnTelemetry: () => void;
   replaceRoute: (route: string) => void;
   setState: (state: ClientState) => void;
+  hideGameOver?: () => void;
+  hideScenarioBriefing?: () => void;
 }
 
 const completeLocalGameSession = (
@@ -215,12 +222,26 @@ const completeLocalGameSession = (
   const nextState = deriveGameStartClientState(gameState, deps.ctx.playerId);
 
   deps.setState(nextState);
-  if (
+  const showsBriefing =
     mode === 'new' &&
     deps.ctx.playerId >= 0 &&
-    nextState !== 'playing_fleetBuilding'
-  ) {
-    deps.showScenarioBriefing(gameState, deps.ctx.playerId as PlayerId);
+    nextState !== 'playing_fleetBuilding';
+
+  if (showsBriefing) {
+    if (nextState === 'playing_opponentTurn') {
+      deps.showScenarioBriefing(
+        gameState,
+        deps.ctx.playerId as PlayerId,
+        () => {
+          if (deps.ctx.isLocalGame && deps.ctx.gameState === gameState) {
+            deps.runLocalAI();
+          }
+        },
+      );
+    } else {
+      deps.showScenarioBriefing(gameState, deps.ctx.playerId as PlayerId);
+    }
+    return;
   }
 
   if (nextState === 'playing_opponentTurn') {
@@ -259,15 +280,24 @@ export const completeCreatedGameSession = (
 export const startLocalGameSession = (
   deps: LocalGameSessionDeps,
   scenario: string,
+  preferredSide?: PlayerId | null,
 ): void => {
   const forcedSide = (globalThis as Record<string, unknown>)
     .__DELTAV_FORCE_PLAYER_SIDE;
+  const resolvedPreferred =
+    preferredSide !== undefined ? preferredSide : deps.ctx.localPlayerSide;
+  deps.ctx.localPlayerSide = resolvedPreferred ?? null;
+
   const humanSide = (
-    forcedSide === 0 || forcedSide === 1
-      ? forcedSide
-      : Math.random() < 0.5
-        ? 0
-        : 1
+    deps.ctx.onboardingEntry === 'training'
+      ? 0
+      : resolvedPreferred === 0 || resolvedPreferred === 1
+        ? resolvedPreferred
+        : forcedSide === 0 || forcedSide === 1
+          ? forcedSide
+          : Math.random() < 0.5
+            ? 0
+            : 1
   ) as PlayerId;
 
   const result = deps.createLocalGameState(scenario);
@@ -417,6 +447,8 @@ export const beginJoinGameSession = async (
 };
 
 export const exitToMenuSession = (deps: ExitToMenuSessionDeps): void => {
+  deps.hideGameOver?.();
+  deps.hideScenarioBriefing?.();
   deps.stopPing();
   deps.stopTurnTimer();
   deps.closeConnection();
@@ -424,6 +456,7 @@ export const exitToMenuSession = (deps: ExitToMenuSessionDeps): void => {
   clearClientGameState(deps.ctx);
   deps.ctx.gameCode = null;
   deps.ctx.latencyMs = -1;
+  deps.ctx.localPlayerSide = null;
   deps.ctx.reconnectAttempts = 0;
   deps.ctx.waitingScreenState = null;
   deps.ctx.spectatorMode = false;

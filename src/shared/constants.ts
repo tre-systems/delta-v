@@ -251,7 +251,7 @@ export const BASE_COMBAT_ODDS = '2:1';
 // Anti-nuke fire uses 2:1 odds (rulebook p.6).
 export const ANTI_NUKE_ODDS = '2:1';
 // Planetary defense range: the gravity hex directly above the base (rulebook p.8).
-export const BASE_FIRE_RANGE = 1;
+export const BASE_FIRE_RANGE = 0;
 
 // Movement costs
 // Fuel cost for a single burn (one hex of acceleration, rulebook p.2).

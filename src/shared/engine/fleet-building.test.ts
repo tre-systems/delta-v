@@ -23,8 +23,8 @@ describe('fleet building (MegaCredit economy)', () => {
       findBaseHex,
     );
     expect(state.phase).toBe('fleetBuilding');
-    expect(state.players[0].credits).toBe(850);
-    expect(state.players[1].credits).toBe(850);
+    expect(state.players[0].credits).toBe(1200);
+    expect(state.players[1].credits).toBe(1200);
     expect(state.players[0].ready).toBe(false);
     expect(state.players[1].ready).toBe(false);
     expect(state.ships).toHaveLength(0);
@@ -48,7 +48,7 @@ describe('fleet building (MegaCredit economy)', () => {
       expect(p0Ships[0].type).toBe('corvette');
       expect(p0Ships[1].type).toBe('corsair');
       expect(p0Ships[0].lifecycle).toBe('landed');
-      expect(result.state.players[0].credits).toBe(730);
+      expect(result.state.players[0].credits).toBe(1080);
       expect(result.state.players[0].ready).toBe(true);
       expect(result.state.phase).toBe('fleetBuilding');
       expect(result.engineEvents).toContainEqual({
@@ -118,7 +118,7 @@ describe('fleet building (MegaCredit economy)', () => {
     expect(first.state.ships.filter((ship) => ship.owner === 0)).toHaveLength(
       1,
     );
-    expect(first.state.players[0].credits).toBe(810);
+    expect(first.state.players[0].credits).toBe(1160);
   });
 
   it('rejects purchases exceeding credits', () => {
@@ -132,6 +132,7 @@ describe('fleet building (MegaCredit economy)', () => {
       state,
       0,
       [
+        { kind: 'ship', shipType: 'dreadnaught' },
         { kind: 'ship', shipType: 'dreadnaught' },
         { kind: 'ship', shipType: 'torch' },
       ],
@@ -254,6 +255,34 @@ describe('fleet building (MegaCredit economy)', () => {
       expect(
         result.state.ships.filter((ship) => ship.owner === 0),
       ).toHaveLength(1);
+    }
+  });
+
+  it('rejects purchasing an orbitalBase directly as a standalone ship', () => {
+    const state = createGameOrThrow(
+      SCENARIOS.interplanetaryWar,
+      map,
+      asGameId('FLT-OB'),
+      findBaseHex,
+    );
+    // Even without scenario purchase restrictions, direct orbitalBase ship purchases are rejected.
+    state.scenarioRules.availableFleetPurchases = undefined;
+
+    const result = processFleetReady(
+      state,
+      0,
+      [
+        {
+          kind: 'ship',
+          shipType: 'orbitalBase' as never,
+        },
+      ],
+      map,
+    );
+
+    expect('error' in result).toBe(true);
+    if ('error' in result) {
+      expect(result.error.message).toContain('orbital base cargo');
     }
   });
 });

@@ -34,6 +34,35 @@ type LocalSessionPersistenceContext = {
 const AI_DIFFICULTIES = new Set<AIDifficulty>(['easy', 'normal', 'hard']);
 
 export const LOCAL_GAME_SESSION_STORAGE_KEY = 'delta-v:local-game';
+export const COMPLETED_MATCHES_STORAGE_KEY = 'delta-v:completed-matches';
+
+export const hasCompletedMatch = (
+  storage: Pick<LocalSessionStorageLike, 'getItem'>,
+  key = COMPLETED_MATCHES_STORAGE_KEY,
+): boolean => {
+  try {
+    const raw = storage.getItem(key);
+    if (!raw) return false;
+    const count = Number.parseInt(raw, 10);
+    return Number.isFinite(count) && count > 0;
+  } catch {
+    return false;
+  }
+};
+
+export const recordCompletedMatch = (
+  storage: Pick<LocalSessionStorageLike, 'getItem' | 'setItem'>,
+  key = COMPLETED_MATCHES_STORAGE_KEY,
+): void => {
+  try {
+    const raw = storage.getItem(key);
+    const prev = raw ? Number.parseInt(raw, 10) : 0;
+    const next = Number.isFinite(prev) && prev > 0 ? prev + 1 : 1;
+    storage.setItem(key, String(next));
+  } catch {
+    // Ignore storage failures.
+  }
+};
 
 const isStoredLocalGameSession = (
   value: unknown,

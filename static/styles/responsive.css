@@ -132,8 +132,14 @@
     top: calc(var(--hud-top-offset) + 0.35rem);
   }
 
-  .tutorial-tip {
+  .tutorial-tip,
+  body.game-log-expanded .tutorial-tip {
+    top: auto;
+    left: 50%;
+    right: auto;
     bottom: calc(var(--hud-bottom-offset) + 0.7rem);
+    width: min(420px, calc(100vw - 2rem));
+    transform: translateX(-50%);
   }
 
   #phaseAlert {
@@ -288,11 +294,16 @@
   /* Keep the first-flight burn ring visible while its coach card is open.
    * Stacking three tutorial actions made the card nearly 300px tall on
    * short phones, covering the exact control the copy asked players to tap. */
-  .tutorial-tip {
+  .tutorial-tip,
+  body.game-log-expanded .tutorial-tip {
+    top: auto;
+    left: 50%;
+    right: auto;
     bottom: calc(var(--hud-bottom-offset) + 0.25rem);
     width: calc(100vw - 1rem);
     padding: 0.65rem 0.75rem;
     border-radius: 14px;
+    transform: translateX(-50%);
   }
 
   .tutorial-tip-text {
@@ -579,8 +590,13 @@
     max-height: min(25vh, 140px);
   }
 
-  .tutorial-tip {
+  .tutorial-tip,
+  body.game-log-expanded .tutorial-tip {
+    top: auto;
+    left: 50%;
+    right: auto;
     bottom: calc(var(--hud-bottom-offset) + 0.4rem);
+    transform: translateX(-50%);
   }
 }
 

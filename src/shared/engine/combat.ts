@@ -1,9 +1,9 @@
 import {
   type CombatResolution,
   canAttack,
+  canBaseHitNuke,
   computeGroupRangeModToTarget,
   computeGroupVelocityModToTarget,
-  hasBaseLineOfSight,
   hasLineOfSight,
   hasLineOfSightToTarget,
   lookupGunCombat,
@@ -11,9 +11,9 @@ import {
   resolveCombat,
   rollD6,
 } from '../combat';
-import { ANTI_NUKE_ODDS, SHIP_STATS } from '../constants';
+import { ANTI_NUKE_ODDS, BASE_FIRE_RANGE, SHIP_STATS } from '../constants';
 import { type HexKey, hexDistance, hexKey } from '../hex';
-import { combatTargetKey } from '../ids';
+import { combatTargetKey, type ShipId } from '../ids';
 import {
   type CombatAttack,
   type CombatResult,
@@ -39,17 +39,23 @@ import {
   transitionPhaseWithEvent,
   validatePhaseAction,
 } from './util';
-import { advanceTurn, applyEscapeMoralVictory, checkGameEnd } from './victory';
+import {
+  advanceTurn,
+  applyEscapeMoralVictory,
+  checkGameEnd,
+  checkTurnLimit,
+} from './victory';
 
 // After combat resolves, transition to logistics if eligible,
 // otherwise advance the turn directly.
 const advanceAfterCombat = (
   state: GameState,
+  map: SolarSystemMap | undefined,
   engineEvents: EngineEvent[],
 ): void => {
   if (shouldEnterLogisticsPhase(state)) {
     transitionPhaseWithEvent(state, 'logistics', engineEvents);
-  } else {
+  } else if (!checkTurnLimit(state, map, engineEvents)) {
     advanceTurn(state, engineEvents);
   }
 };
@@ -98,6 +104,56 @@ const findConflictingSequentialAttackGroup = (
   );
 };
 
+// Prune any ships disabled or destroyed during combat (e.g. by counterattack)
+// out of active split-fire groups so they cannot fire on later continuations
+// and remaining group strength never exceeds surviving ships' combat strength.
+export const pruneCombatAttackGroups = (state: GameState): void => {
+  if (
+    !state.combatAttackGroupsThisPhase ||
+    state.combatAttackGroupsThisPhase.length === 0
+  ) {
+    return;
+  }
+
+  const nextGroups: NonNullable<GameState['combatAttackGroupsThisPhase']> = [];
+
+  for (const group of state.combatAttackGroupsThisPhase) {
+    const aliveIds: ShipId[] = [];
+    let liveStrength = 0;
+
+    for (const id of group.attackerIds) {
+      const ship = state.ships.find((candidate) => candidate.id === id);
+      if (ship && canAttack(ship)) {
+        aliveIds.push(id);
+        liveStrength += SHIP_STATS[ship.type]?.combat ?? 0;
+      } else if (ship) {
+        ship.firedThisPhase = true;
+      }
+    }
+
+    const originalRemaining = group.maxStrength - group.allocatedStrength;
+    const effectiveRemaining = Math.min(originalRemaining, liveStrength);
+
+    if (aliveIds.length === 0 || effectiveRemaining <= 0) {
+      for (const id of aliveIds) {
+        const ship = state.ships.find((candidate) => candidate.id === id);
+        if (ship) {
+          ship.firedThisPhase = true;
+        }
+      }
+      continue;
+    }
+
+    nextGroups.push({
+      ...group,
+      attackerIds: aliveIds,
+      maxStrength: group.allocatedStrength + effectiveRemaining,
+    });
+  }
+
+  state.combatAttackGroupsThisPhase = nextGroups;
+};
+
 const toCombatResult = (r: CombatResolution): CombatResult => ({
   attackerIds: r.attackerIds,
   targetId: r.targetId,
@@ -119,8 +175,9 @@ const resolveAntiNukeAttack = (
   attackers: Ship[],
   target: Ordnance,
   rng: () => number,
+  map?: SolarSystemMap,
 ): CombatResult => {
-  const rangeMod = computeGroupRangeModToTarget(attackers, target);
+  const rangeMod = computeGroupRangeModToTarget(attackers, target, map);
   const velocityMod = computeGroupVelocityModToTarget(attackers, target);
   const dieRoll = rollD6(rng);
   const modifiedRoll = dieRoll - rangeMod - velocityMod;
@@ -167,6 +224,7 @@ export const hasManualCombatTargets = (
       (target) =>
         target.owner !== state.activePlayer &&
         target.lifecycle === 'active' &&
+        target.detected &&
         attackers.some((attacker) => hasLineOfSight(attacker, target, map)),
     )
   ) {
@@ -207,7 +265,7 @@ const hasBaseDefenseTargets = (
         continue;
       }
 
-      if (hexDistance(ship.position, baseCoord) === 1) {
+      if (hexDistance(ship.position, baseCoord) <= BASE_FIRE_RANGE) {
         return true;
       }
     }
@@ -221,7 +279,7 @@ const hasBaseDefenseTargets = (
         continue;
       }
 
-      if (hasBaseLineOfSight(baseCoord, ord, map)) {
+      if (canBaseHitNuke(baseCoord, ord, map)) {
         return true;
       }
     }
@@ -344,7 +402,7 @@ export const beginCombatPhase = (
   }
 
   if (!shouldRemainInCombatPhase(state, map)) {
-    advanceAfterCombat(state, engineEvents);
+    advanceAfterCombat(state, map, engineEvents);
 
     return results.length > 0
       ? { results, state, engineEvents }
@@ -493,6 +551,9 @@ export const processCombat = (
 
   const committedAttackers = new Map<string, string>();
   const committedTargets = new Set<string>();
+  const counterattacked = new Set<ShipId>(
+    state.combatCounterattackedThisPhase ?? [],
+  );
   const attackGroups = new Map<
     string,
     {
@@ -562,6 +623,13 @@ export const processCombat = (
       (ship) => SHIP_STATS[ship.type]?.combat ?? 0,
     );
 
+    if (maxAttackStrength <= 0) {
+      return engineFailure(
+        ErrorCode.INVALID_SELECTION,
+        'Invalid attacker selection',
+      );
+    }
+
     if (committedTargets.has(targetKey)) {
       return engineFailure(
         ErrorCode.STATE_CONFLICT,
@@ -604,6 +672,18 @@ export const processCombat = (
       );
     }
 
+    // Filter out ships knocked out or disabled by earlier counterattacks in
+    // this batch so split-fire continuations never fire dead/disabled ships.
+    const activeAttackers = attackers.filter((ship) => canAttack(ship));
+    const liveStrength = sumBy(
+      activeAttackers,
+      (ship) => SHIP_STATS[ship.type]?.combat ?? 0,
+    );
+
+    if (activeAttackers.length === 0 || liveStrength <= 0) {
+      continue;
+    }
+
     committedTargets.add(targetKey);
 
     if (targetType === 'ordnance') {
@@ -617,13 +697,15 @@ export const processCombat = (
         state,
         playerId,
         attack,
-        attackers,
+        activeAttackers,
         map,
       );
       if ('error' in validated) return validated;
 
       group.allocatedStrength = group.maxStrength;
-      results.push(resolveAntiNukeAttack(attackers, validated.target, rng));
+      results.push(
+        resolveAntiNukeAttack(activeAttackers, validated.target, rng, map),
+      );
       continue;
     }
 
@@ -631,7 +713,7 @@ export const processCombat = (
       state,
       playerId,
       attack,
-      attackers,
+      activeAttackers,
       map,
       group.targetHexKey,
       remainingStrength,
@@ -641,16 +723,32 @@ export const processCombat = (
     group.targetHexKey = validated.targetHexKey;
     group.allocatedStrength += validated.allocatedStrength;
 
+    const effectiveStrength = Math.min(
+      validated.allocatedStrength,
+      liveStrength,
+    );
+
     const resolution = resolveCombat(
-      attackers,
+      activeAttackers,
       validated.target,
       state.ships,
       rng,
       map,
-      validated.allocatedStrength,
+      effectiveStrength,
+      counterattacked,
     );
 
+    if (resolution.counterattack) {
+      for (const id of resolution.counterattack.attackerIds) {
+        counterattacked.add(id);
+      }
+    }
+
     results.push(toCombatResult(resolution));
+  }
+
+  if (counterattacked.size > 0) {
+    state.combatCounterattackedThisPhase = [...counterattacked];
   }
 
   if (map && isPlanetaryDefenseEnabled(state)) {
@@ -669,7 +767,7 @@ export const processCombat = (
   checkGameEnd(state, map, engineEvents);
 
   if (state.outcome === null) {
-    advanceAfterCombat(state, engineEvents);
+    advanceAfterCombat(state, map, engineEvents);
   }
 
   return { results, state, engineEvents };
@@ -690,7 +788,35 @@ export const processSingleCombat = (
   const phaseError = validatePhaseAction(state, playerId, 'combat');
   if (phaseError) return engineFailure(phaseError.code, phaseError.message);
 
+  if (state.scenarioRules.combatDisabled) {
+    return engineFailure(
+      ErrorCode.NOT_ALLOWED,
+      'Combat is not allowed in this scenario',
+    );
+  }
+
+  const results = resolvePendingAsteroidHazards(state, playerId, rng);
+
+  for (const r of results) {
+    engineEvents.push(...combatResultToEvents(r, state));
+  }
+
+  applyEscapeMoralVictory(state);
+
+  if (state.outcome === null) {
+    checkGameEnd(state, map, engineEvents);
+  }
+
+  if (state.outcome !== null) {
+    return { results, state, engineEvents };
+  }
+
+  const hazardCount = results.length;
+
   const targeted = new Set(state.combatTargetedThisPhase ?? []);
+  const counterattacked = new Set<ShipId>(
+    state.combatCounterattackedThisPhase ?? [],
+  );
   const targetKey = combatTargetKey(attack.targetType, attack.targetId);
   const existingGroup = findSequentialAttackGroup(state, attack.attackerIds);
   const conflictingGroup = findConflictingSequentialAttackGroup(
@@ -745,8 +871,6 @@ export const processSingleCombat = (
     return engineFailure(ErrorCode.INVALID_SELECTION, 'No valid attackers');
   }
 
-  const results: CombatResult[] = [];
-
   if (attack.targetType === 'ordnance') {
     if (existingGroup) {
       return engineFailure(
@@ -762,12 +886,15 @@ export const processSingleCombat = (
       map,
     );
     if ('error' in validated) return validated;
-    results.push(resolveAntiNukeAttack(attackers, validated.target, rng));
+    results.push(resolveAntiNukeAttack(attackers, validated.target, rng, map));
   } else {
     const canTrackSplitGroup = areAttackersInSameHex(attackers);
     const maxStrength =
       existingGroup?.maxStrength ??
       sumBy(attackers, (ship) => SHIP_STATS[ship.type]?.combat ?? 0);
+    if (maxStrength <= 0) {
+      return engineFailure(ErrorCode.INVALID_SELECTION, 'No valid attackers');
+    }
     const remainingStrength = existingGroup
       ? existingGroup.maxStrength - existingGroup.allocatedStrength
       : maxStrength;
@@ -797,7 +924,14 @@ export const processSingleCombat = (
       rng,
       map,
       validated.allocatedStrength,
+      counterattacked,
     );
+    if (resolution.counterattack) {
+      for (const id of resolution.counterattack.attackerIds) {
+        counterattacked.add(id);
+      }
+      state.combatCounterattackedThisPhase = [...counterattacked];
+    }
     results.push(toCombatResult(resolution));
 
     const nextAllocated =
@@ -827,12 +961,19 @@ export const processSingleCombat = (
           getAttackGroupKey(attack.attackerIds),
       );
     }
+
+    pruneCombatAttackGroups(state);
   }
 
-  const activeGroup = findSequentialAttackGroup(state, attack.attackerIds);
-  if (!activeGroup) {
-    // Mark attackers as fired once their full strength has been allocated.
-    for (const attacker of attackers) {
+  const groupedIds = new Set(
+    (state.combatAttackGroupsThisPhase ?? []).flatMap(
+      (group) => group.attackerIds,
+    ),
+  );
+  // Mark attackers as fired once their full strength has been allocated
+  // (or if pruned out of a split-fire group by counterattack damage).
+  for (const attacker of attackers) {
+    if (!groupedIds.has(attacker.id)) {
       attacker.firedThisPhase = true;
     }
   }
@@ -843,7 +984,8 @@ export const processSingleCombat = (
   // Clean up destroyed ordnance
   state.ordnance = state.ordnance.filter((o) => o.lifecycle !== 'destroyed');
 
-  for (const r of results) {
+  for (let i = hazardCount; i < results.length; i++) {
+    const r = results[i];
     engineEvents.push(...combatResultToEvents(r, state));
   }
 
@@ -907,7 +1049,7 @@ export const endCombat = (
   checkGameEnd(state, map, engineEvents);
 
   if (state.outcome === null) {
-    advanceAfterCombat(state, engineEvents);
+    advanceAfterCombat(state, map, engineEvents);
   }
 
   return results.length > 0
@@ -957,12 +1099,13 @@ export const skipCombat = (
     }
 
     results.push(...baseResults);
+    state.ordnance = state.ordnance.filter((o) => o.lifecycle !== 'destroyed');
     applyEscapeMoralVictory(state);
     checkGameEnd(state, map, engineEvents);
   }
 
   if (state.outcome === null) {
-    advanceAfterCombat(state, engineEvents);
+    advanceAfterCombat(state, map, engineEvents);
   }
 
   return results.length > 0

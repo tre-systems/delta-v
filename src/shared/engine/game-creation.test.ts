@@ -418,4 +418,50 @@ describe('createGame', () => {
       expect(result.error.message).toContain('overlap');
     }
   });
+  it('rejects landed scenario ships with non-zero velocity', () => {
+    const invalidScenario: ScenarioDefinition = {
+      ...SCENARIOS.biplanetary,
+      players: [
+        {
+          ...SCENARIOS.biplanetary.players[0],
+          ships: [
+            {
+              ...SCENARIOS.biplanetary.players[0].ships[0],
+              velocity: { dq: 1, dr: 0 },
+            },
+          ],
+        },
+        SCENARIOS.biplanetary.players[1],
+      ],
+    };
+    const result = createGame(
+      invalidScenario,
+      map,
+      asGameId('BADVEL'),
+      findBaseHex,
+    );
+
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.error.message).toContain('non-zero velocity');
+    }
+  });
+  it('produces deterministic initial state when rng is omitted and records startingPlayer', () => {
+    const a = createGame(
+      SCENARIOS.escape,
+      map,
+      asGameId('DET-ESC'),
+      findBaseHex,
+    );
+    const b = createGame(
+      SCENARIOS.escape,
+      map,
+      asGameId('DET-ESC'),
+      findBaseHex,
+    );
+    expect(a.ok && b.ok).toBe(true);
+    if (!a.ok || !b.ok) return;
+    expect(a.value).toEqual(b.value);
+    expect(a.value.startingPlayer).toBe(a.value.activePlayer);
+  });
 });

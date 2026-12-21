@@ -1,4 +1,5 @@
 import { must } from '../../shared/assert';
+import { computeCourse } from '../../shared/movement';
 import type {
   GameState,
   PlayerId,
@@ -98,14 +99,23 @@ export const derivePhaseTransition = (
   playerId: number,
   lastLoggedTurn: number,
   isLocalGame: boolean,
+  lastLoggedActivePlayer: number | null = null,
 ): PhaseTransitionPlan => {
+  const isPlayableTurnPhase =
+    state.phase === 'astrogation' ||
+    state.phase === 'ordnance' ||
+    state.phase === 'logistics' ||
+    state.phase === 'combat';
   const shouldLogTurn =
-    state.phase === 'astrogation' && state.turnNumber !== lastLoggedTurn;
+    (state.phase === 'astrogation' && state.turnNumber !== lastLoggedTurn) ||
+    (isPlayableTurnPhase &&
+      lastLoggedActivePlayer !== null &&
+      state.activePlayer !== lastLoggedActivePlayer);
   const turnLogNumber = shouldLogTurn ? state.turnNumber : null;
 
   if (playerId < 0) {
     const turnLogPlayerLabel = shouldLogTurn
-      ? `Player ${state.activePlayer}`
+      ? `Player ${state.activePlayer + 1}`
       : null;
     return {
       nextState:
@@ -187,6 +197,7 @@ export interface PhaseControllerDeps {
   currentState: ClientState;
   playerId: PlayerId;
   lastLoggedTurn: number;
+  lastLoggedActivePlayer?: number | null;
   isLocalGame: boolean;
   scenario: string;
   onboardingEntry?: TurnTelemetryContext['onboardingEntry'];
@@ -208,6 +219,7 @@ export const transitionClientPhase = (deps: PhaseControllerDeps): void => {
     deps.playerId,
     deps.lastLoggedTurn,
     deps.isLocalGame,
+    deps.lastLoggedActivePlayer ?? null,
   );
 
   if (transition.turnLogNumber !== null && transition.turnLogPlayerLabel) {
@@ -383,6 +395,8 @@ interface TransitionTutorial {
       training?: boolean;
       targetBody?: string | null;
       movementFeedback?: string | null;
+      canLandBody?: string | null;
+      hasWeakGravity?: boolean;
     },
   ) => void;
 }
@@ -463,6 +477,51 @@ export const applyClientStateTransition = (
     }
 
     if (entryPlan.tutorialPhase && deps.ctx.gameState) {
+      let canLandBody: string | null = null;
+      let hasWeakGravity = false;
+      const map = deps.getMap();
+      if (
+        entryPlan.tutorialPhase === 'astrogation' &&
+        deps.ctx.playerId >= 0 &&
+        map?.hexes?.size
+      ) {
+        for (const ship of deps.ctx.gameState.ships) {
+          if (
+            ship.owner !== deps.ctx.playerId ||
+            ship.lifecycle !== 'active' ||
+            ship.damage.disabledTurns > 0
+          ) {
+            continue;
+          }
+          if (!canLandBody && ship.fuel > 0) {
+            const landCourse = computeCourse(ship, null, map, {
+              destroyedBases: deps.ctx.gameState.destroyedBases,
+              land: true,
+            });
+            if (
+              landCourse.outcome === 'landing' &&
+              landCourse.fuelSpent === 1 &&
+              landCourse.landedAt
+            ) {
+              canLandBody = landCourse.landedAt;
+            }
+          }
+          if (!hasWeakGravity) {
+            const driftCourse = computeCourse(ship, null, map, {
+              destroyedBases: deps.ctx.gameState.destroyedBases,
+            });
+            if (
+              driftCourse.enteredGravityEffects.some(
+                (effect) => effect.strength === 'weak',
+              )
+            ) {
+              hasWeakGravity = true;
+            }
+          }
+          if (canLandBody && hasWeakGravity) break;
+        }
+      }
+
       deps.tutorial.onPhaseChange(
         entryPlan.tutorialPhase,
         deps.ctx.gameState.turnNumber,
@@ -474,6 +533,8 @@ export const applyClientStateTransition = (
                   ?.targetBody ?? null)
               : null,
           movementFeedback: deps.ctx.trainingMovementFeedback,
+          ...(canLandBody ? { canLandBody } : {}),
+          ...(hasWeakGravity ? { hasWeakGravity: true } : {}),
         },
       );
     }

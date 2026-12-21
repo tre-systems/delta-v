@@ -1,7 +1,10 @@
 {
   "mcpServers": {
     "delta-v-mcp": {
-      "url": "https://delta-v.tre.systems/mcp"
+      "url": "https://delta-v.tre.systems/mcp",
+      "headers": {
+        "Authorization": "Bearer ${env:DELTA_V_AGENT_TOKEN}"
+      }
     }
   }
 }

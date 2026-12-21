@@ -7,6 +7,7 @@ import {
 } from './constants';
 import {
   analyzeHexLine,
+  type HexCoord,
   type HexKey,
   hexDistance,
   hexEqual,
@@ -132,6 +133,8 @@ export const getDeclaredCombatStrength = (
 ): number => {
   const maxStrength = getCombatStrength(ships);
 
+  if (maxStrength <= 0) return 0;
+
   if (declaredStrength == null) return maxStrength;
 
   return clamp(declaredStrength, 1, maxStrength);
@@ -202,37 +205,60 @@ const getTrackedPath = (ship: Ship) =>
     ? ship.lastMovementPath
     : [ship.position];
 
+const hasHexLineOfSight = (
+  from: HexCoord,
+  to: HexCoord,
+  map: SolarSystemMap,
+): boolean => {
+  const line = analyzeHexLine(from, to);
+
+  return !line.definite
+    .slice(1, -1)
+    .some((hex) => map.hexes.get(hexKey(hex))?.body);
+};
+
 export const getClosestApproachHex = (
   attacker: Ship,
   target: Pick<Ship | Ordnance, 'position'>,
+  map?: SolarSystemMap,
 ): Ship['position'] => {
   const trackedPath = getTrackedPath(attacker);
+  const visiblePath = map
+    ? trackedPath.filter((pathHex) =>
+        hasHexLineOfSight(pathHex, target.position, map),
+      )
+    : trackedPath;
+  const pool = visiblePath.length > 0 ? visiblePath : trackedPath;
 
-  return trackedPath.reduce(
+  return pool.reduce(
     (best, pathHex) => {
       const distance = hexDistance(pathHex, target.position);
 
       return distance < best.distance ? { hex: pathHex, distance } : best;
     },
     {
-      hex: trackedPath[0],
-      distance: hexDistance(trackedPath[0], target.position),
+      hex: pool[0],
+      distance: hexDistance(pool[0], target.position),
     },
   ).hex;
 };
 
 // Compute range modifier: subtract 1 per hex of
 // distance. Range is measured from the attacker's
-// closest approach this turn to the target's final
-// position.
+// closest visible approach this turn to the target's
+// final position.
 export const computeRangeModToTarget = (
   attacker: Ship,
   target: Pick<Ship | Ordnance, 'position'>,
+  map?: SolarSystemMap,
 ): number =>
-  hexDistance(getClosestApproachHex(attacker, target), target.position);
+  hexDistance(getClosestApproachHex(attacker, target, map), target.position);
 
-export const computeRangeMod = (attacker: Ship, target: Ship): number =>
-  computeRangeModToTarget(attacker, target);
+export const computeRangeMod = (
+  attacker: Ship,
+  target: Ship,
+  map?: SolarSystemMap,
+): number => computeRangeModToTarget(attacker, target, map);
 
 export const computeVelocityModToTarget = (
   attacker: Ship,
@@ -260,16 +286,39 @@ export const computeVelocityMod = (attacker: Ship, target: Ship): number =>
 export const computeGroupRangeModToTarget = (
   attackers: Ship[],
   target: Pick<Ship | Ordnance, 'position'>,
+  map?: SolarSystemMap,
 ): number => {
   if (attackers.length === 0) return 0;
 
   return Math.max(
-    ...attackers.map((attacker) => computeRangeModToTarget(attacker, target)),
+    ...attackers.map((attacker) =>
+      computeRangeModToTarget(attacker, target, map),
+    ),
   );
 };
 
-export const computeGroupRangeMod = (attackers: Ship[], target: Ship): number =>
-  computeGroupRangeModToTarget(attackers, target);
+export const computeGroupRangeMod = (
+  attackers: Ship[],
+  target: Ship,
+  map?: SolarSystemMap,
+): number => computeGroupRangeModToTarget(attackers, target, map);
+
+// Counterattack range uses the current turn's engagement closest approach
+// between the phasing attacker's movement path and each defender's current
+// position — never a non-phasing defender's stale prior-turn movement trail.
+export const computeCounterattackRangeMod = (
+  counterattackers: Ship[],
+  primaryAttacker: Ship,
+  map?: SolarSystemMap,
+): number => {
+  if (counterattackers.length === 0) return 0;
+
+  return Math.max(
+    ...counterattackers.map((counterattacker) =>
+      computeRangeModToTarget(primaryAttacker, counterattacker, map),
+    ),
+  );
+};
 
 export const computeGroupVelocityModToTarget = (
   attackers: Ship[],
@@ -293,14 +342,10 @@ export const hasLineOfSightToTarget = (
   attacker: Ship,
   target: Pick<Ship | Ordnance, 'position'>,
   map: SolarSystemMap,
-): boolean => {
-  const from = getClosestApproachHex(attacker, target);
-  const line = analyzeHexLine(from, target.position);
-
-  return !line.definite
-    .slice(1, -1)
-    .some((hex) => map.hexes.get(hexKey(hex))?.body);
-};
+): boolean =>
+  getTrackedPath(attacker).some((pathHex) =>
+    hasHexLineOfSight(pathHex, target.position, map),
+  );
 
 export const hasLineOfSight = (
   attacker: Ship,
@@ -312,13 +357,7 @@ export const hasBaseLineOfSight = (
   baseCoord: { q: number; r: number },
   target: Pick<Ship | Ordnance, 'position'>,
   map: SolarSystemMap,
-): boolean => {
-  const line = analyzeHexLine(baseCoord, target.position);
-
-  return !line.definite
-    .slice(1, -1)
-    .some((hex) => map.hexes.get(hexKey(hex))?.body);
-};
+): boolean => hasHexLineOfSight(baseCoord, target.position, map);
 
 export const computeBaseRangeMod = (
   baseCoord: { q: number; r: number },
@@ -336,11 +375,36 @@ export const computeBaseVelocityMod = (
   return Math.max(0, velDiff - VELOCITY_MODIFIER_THRESHOLD);
 };
 
-export const getCounterattackers = (target: Ship, allShips: Ship[]): Ship[] =>
+// A base only fires anti-nuke defense if a die roll of 6 can still score a hit
+// at 2:1 odds (modifiedRoll >= 3 => rangeMod + velocityMod <= 3).
+export const canBaseHitNuke = (
+  baseCoord: { q: number; r: number },
+  ord: Pick<Ordnance, 'position' | 'velocity'>,
+  map: SolarSystemMap,
+): boolean => {
+  if (!hasBaseLineOfSight(baseCoord, ord, map)) {
+    return false;
+  }
+
+  const rangeMod = computeBaseRangeMod(baseCoord, ord);
+  const velocityMod = computeBaseVelocityMod(ord);
+
+  return (
+    lookupGunCombat(BASE_COMBAT_ODDS, 6 - rangeMod - velocityMod).type !==
+    'none'
+  );
+};
+
+export const getCounterattackers = (
+  target: Ship,
+  allShips: Ship[],
+  alreadyCounterattacked?: ReadonlySet<ShipId>,
+): Ship[] =>
   allShips.filter(
     (ship) =>
       ship.owner === target.owner &&
       canCounterattack(ship) &&
+      !alreadyCounterattacked?.has(ship.id) &&
       hexEqual(ship.position, target.position) &&
       ship.velocity.dq === target.velocity.dq &&
       ship.velocity.dr === target.velocity.dr,
@@ -453,8 +517,9 @@ export const resolveCombat = (
   target: Ship,
   allShips: Ship[],
   rng: () => number,
-  _map?: SolarSystemMap,
+  map?: SolarSystemMap,
   declaredAttackStrength?: number | null,
+  alreadyCounterattacked?: ReadonlySet<ShipId>,
 ): CombatResolution => {
   const maxAttackStrength = getCombatStrength(attackers);
   const attackStrength = getDeclaredCombatStrength(
@@ -467,37 +532,50 @@ export const resolveCombat = (
   // Use the worst applicable modifiers across the
   // attacking group.
   const primaryAttacker = chooseCounterattackTarget(attackers);
-  const rangeMod = computeGroupRangeMod(attackers, target);
+  const rangeMod = computeGroupRangeMod(attackers, target, map);
   const velocityMod = computeGroupVelocityMod(attackers, target);
 
   const dieRoll = rollD6(rng);
   const heroismAttacker = attackers.find((s) => s.heroismAvailable);
   const heroismBonus = heroismAttacker ? 1 : 0;
+  if (heroismAttacker) {
+    heroismAttacker.heroismAvailable = false;
+  }
   const modifiedRoll = dieRoll - rangeMod - velocityMod + heroismBonus;
-  const damageResult = lookupGunCombat(odds, modifiedRoll);
+  const damageResult =
+    maxAttackStrength > 0
+      ? lookupGunCombat(odds, modifiedRoll)
+      : { type: 'none' as const, disabledTurns: 0 };
 
   // Counterattack happens before attack damage is
   // implemented.
-  const counterattackers = getCounterattackers(target, allShips);
+  const counterattackers = getCounterattackers(
+    target,
+    allShips,
+    alreadyCounterattacked,
+  );
 
   const counterattack: CombatResolution | null =
     counterattackers.length > 0
       ? (() => {
           const counterStrength = getCombatStrength(counterattackers);
           const counterOdds = computeOdds(counterStrength, maxAttackStrength);
-          const counterRange = computeGroupRangeMod(
+          const counterRange = computeCounterattackRangeMod(
             counterattackers,
             primaryAttacker,
+            map,
           );
           const counterVelMod = computeGroupVelocityMod(
             counterattackers,
             primaryAttacker,
           );
-          const counterHeroism = counterattackers.some(
+          const counterHeroismAttacker = counterattackers.find(
             (ship) => ship.heroismAvailable,
-          )
-            ? 1
-            : 0;
+          );
+          const counterHeroism = counterHeroismAttacker ? 1 : 0;
+          if (counterHeroismAttacker) {
+            counterHeroismAttacker.heroismAvailable = false;
+          }
           const counterDie = rollD6(rng);
           const counterModified =
             counterDie - counterRange - counterVelMod + counterHeroism;
@@ -530,9 +608,9 @@ export const resolveCombat = (
 
   applyDamage(target, damageResult, 'gun', primaryAttacker.id);
 
-  // Heroism: attackers that win at underdog odds
-  // become permanently heroic.
-  if (attackStrength < defendStrength) {
+  // Heroism: true underdog attackers (full group strength < defender strength)
+  // that achieve D2 or better earn a one-time +1 bonus.
+  if (maxAttackStrength > 0 && maxAttackStrength < defendStrength) {
     const achievedD2OrBetter =
       damageResult.type === 'eliminated' ||
       (damageResult.type === 'disabled' && damageResult.disabledTurns >= 2);
@@ -598,8 +676,7 @@ export const resolveBaseDefense = (
     const { bodyName } = hex.base;
     const baseCoord = parseHexKey(key);
 
-    // Find enemy ships in gravity hexes adjacent
-    // to this base
+    // Find enemy ships in the gravity hex directly above this base (dist === 0).
     for (const ship of state.ships) {
       if (ship.owner === activePlayer || ship.lifecycle !== 'active') {
         continue;
@@ -611,8 +688,6 @@ export const resolveBaseDefense = (
 
       if (shipHex.gravity.bodyName !== bodyName) continue;
 
-      // Check if this gravity hex is adjacent to
-      // the base hex
       const dist = hexDistance(ship.position, baseCoord);
 
       if (dist > BASE_FIRE_RANGE) continue;
@@ -645,7 +720,7 @@ export const resolveBaseDefense = (
     for (const ord of enemyNukes) {
       if (ord.lifecycle === 'destroyed') continue;
 
-      if (!hasBaseLineOfSight(baseCoord, ord, map)) {
+      if (!canBaseHitNuke(baseCoord, ord, map)) {
         continue;
       }
 

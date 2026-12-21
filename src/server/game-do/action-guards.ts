@@ -4,6 +4,7 @@
 // confusing phase error.
 
 import { allowedActionTypesForPhase } from '../../shared/agent/candidates';
+import { filterStateForPlayer } from '../../shared/engine/game-engine';
 import type { GameState, PlayerId } from '../../shared/types/domain';
 import type { ActionGuards, C2S, S2C } from '../../shared/types/protocol';
 
@@ -183,7 +184,7 @@ export const buildActionRejected = (
     phase: state.phase,
     activePlayer: state.activePlayer,
   },
-  state,
+  state: filterStateForPlayer(state, submitterPlayerId ?? 'spectator'),
   idempotencyKey: guards?.idempotencyKey,
 });
 

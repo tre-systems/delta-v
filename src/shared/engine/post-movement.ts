@@ -96,6 +96,7 @@ export const checkInspection = (
     (ship) =>
       ship.owner === playerId &&
       ship.lifecycle === 'active' &&
+      ship.control === 'own' &&
       ship.damage.disabledTurns === 0,
   );
 
@@ -140,6 +141,7 @@ export const checkCapture = (
     (s) =>
       s.owner === playerId &&
       s.lifecycle === 'active' &&
+      s.control === 'own' &&
       s.damage.disabledTurns === 0,
   );
 
@@ -209,7 +211,8 @@ export const checkOrbitalBaseResupply = (
     if (
       ship.owner !== playerId ||
       ship.lifecycle === 'destroyed' ||
-      ship.baseStatus === 'emplaced'
+      ship.baseStatus === 'emplaced' ||
+      ship.control === 'surrendered'
     ) {
       continue;
     }
@@ -261,6 +264,10 @@ export const applyResupply = (
   map: SolarSystemMap,
   engineEvents?: EngineEvent[],
 ): void => {
+  if (ship.control === 'surrendered') {
+    return;
+  }
+
   const baseKey = hexKey(ship.position);
   const hex = map.hexes.get(baseKey);
 

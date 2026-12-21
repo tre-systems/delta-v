@@ -57,6 +57,8 @@ export interface ClientSession {
   /** Most recent guided-flight movement explanation, shown on the next turn. */
   trainingMovementFeedback: string | null;
   aiDifficulty: AIDifficulty;
+  /** Optional human seat override chosen for local single-player matches. */
+  localPlayerSide: PlayerId | null;
   transport: GameTransport | null;
   planningState: PlanningStore;
   latencyMs: number;
@@ -120,6 +122,7 @@ export const createInitialClientSession = (): ClientSession => {
     spectatorMode: false,
     scenario: 'biplanetary',
     aiDifficulty: 'normal',
+    localPlayerSide: null,
     onboardingEntry: null,
     trainingMovementFeedback: null,
     transport: null,

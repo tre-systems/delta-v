@@ -673,11 +673,12 @@ describe('Escape scenario', () => {
     expect(p0Ships).toHaveLength(3); // 3 transports
     expect(p1Ships).toHaveLength(2); // 1 corvette + 1 corsair (per rules)
   });
-  it('pilgrim transports start landed at Terra base', () => {
+  it('pilgrim transports start active in space with initial breakaway velocity', () => {
     const p0Ships = escapeState.ships.filter((s) => s.owner === 0);
     for (const ship of p0Ships) {
       expect(ship.type).toBe('transport');
-      expect(ship.lifecycle).toBe('landed');
+      expect(ship.lifecycle).toBe('active');
+      expect(ship.velocity).toEqual({ dq: -2, dr: 1 });
     }
   });
   it('enforcer ships start not landed', () => {
@@ -1550,25 +1551,10 @@ describe('detection / fog of war', () => {
   });
 });
 describe('base defense fire', () => {
-  it('fires at enemy ships in gravity hex adjacent to base', () => {
-    // Find a base and its adjacent gravity hex
+  it('fires at enemy ships in gravity hex directly above the base', () => {
     const marsBase = must(findBaseHex(map, 'Mars'));
     expect(marsBase).not.toBeNull();
-    // Find gravity hex adjacent to this base
-    let gravHex: {
-      q: number;
-      r: number;
-    } | null = null;
-    for (const [key, hex] of map.hexes) {
-      if (!hex.gravity || hex.gravity.bodyName !== 'Mars') continue;
-      const [gq, gr] = key.split(',').map(Number);
-      if (hexDistance({ q: gq, r: gr }, marsBase) === 1) {
-        gravHex = { q: gq, r: gr };
-        break;
-      }
-    }
-    if (!gravHex) return; // Skip if map layout doesn't have this
-    // Place enemy ship in the gravity hex
+    // Place enemy ship in the gravity hex directly above the base (dist === 0)
     const state = {
       ships: [
         {
@@ -1576,7 +1562,7 @@ describe('base defense fire', () => {
           type: 'corvette' as ShipType,
           owner: 1 as PlayerId,
           originalOwner: 1 as PlayerId,
-          position: gravHex,
+          position: marsBase,
           velocity: { dq: 0, dr: 0 },
           fuel: 20,
           cargoUsed: 0,
@@ -1598,7 +1584,7 @@ describe('base defense fire', () => {
     // Fixed RNG for deterministic result
     const results = resolveBaseDefense(state, 0, map, () => 0.5);
     // Should have fired at the enemy ship
-    expect(results.length).toBeGreaterThan(0);
+    expect(results).toHaveLength(1);
     expect(results[0].targetId).toBe('enemy');
     expect(results[0].odds).toBe('2:1');
     expect(results[0].rangeMod).toBe(0);
@@ -1695,7 +1681,7 @@ describe('base defense fire', () => {
           type: 'corvette' as ShipType,
           owner: 1 as PlayerId,
           originalOwner: 1 as PlayerId,
-          position: { q: eastBase.q, r: eastBase.r + 1 },
+          position: { ...eastBase },
           velocity: { dq: 0, dr: 0 },
           fuel: 20,
           cargoUsed: 0,
@@ -1712,10 +1698,7 @@ describe('base defense fire', () => {
       players: [{ bases: [hexKey(westBase)] }, { bases: [hexKey(eastBase)] }],
     };
     expect(resolveBaseDefense(defenseState, 0, map, () => 0.5)).toHaveLength(0);
-    defenseState.ships[0].position = {
-      q: westBase.q,
-      r: westBase.r + 1,
-    };
+    defenseState.ships[0].position = { ...westBase };
     const results = resolveBaseDefense(defenseState, 0, map, () => 0.5);
     expect(results).toHaveLength(1);
     expect(results[0].attackerIds).toEqual([`base:${hexKey(westBase)}`]);
@@ -1846,7 +1829,7 @@ describe('nuke ordnance', () => {
     );
     const transport = escState.ships[0];
     transport.lifecycle = 'active';
-    transport.velocity = { dq: 1, dr: 0 };
+    transport.velocity = { dq: -1, dr: 0 };
     escState.phase = 'ordnance';
     const first = processOrdnance(
       escState,
@@ -2432,8 +2415,8 @@ describe('Fleet Action scenario', () => {
   });
   it('starts in fleet building phase with credits', () => {
     expect(fleetState.phase).toBe('fleetBuilding');
-    expect(fleetState.players[0].credits).toBe(600);
-    expect(fleetState.players[1].credits).toBe(400);
+    expect(fleetState.players[0].credits).toBe(520);
+    expect(fleetState.players[1].credits).toBe(480);
   });
   it('fleet 1 is based at Mars, fleet 2 at Venus', () => {
     expect(fleetState.players[0].homeBody).toBe('Mars');
@@ -3334,7 +3317,7 @@ describe('capture mechanics', () => {
     expect(target.control).toBe('own');
     expect(target.owner).toBe(1);
   });
-  it('captured ships cannot receive astrogation orders', () => {
+  it('captured ships can receive astrogation orders once undamaged, while surrendered ships cannot', () => {
     const state = createGameOrThrow(
       SCENARIOS.biplanetary,
       map,
@@ -3345,16 +3328,28 @@ describe('capture mechanics', () => {
     ship.control = 'captured';
     state.phase = 'astrogation';
     state.activePlayer = 0;
-    const result = processAstrogation(
+    const capturedResult = processAstrogation(
       state,
       0,
       [{ shipId: ship.id, burn: 1, overload: null }],
       map,
       Math.random,
     );
-    expect('error' in result).toBe(true);
-    if ('error' in result) {
-      expect(getErrorMessage(result.error)).toContain('cannot receive');
+    expect('error' in capturedResult).toBe(false);
+
+    ship.control = 'surrendered';
+    const surrenderedResult = processAstrogation(
+      state,
+      0,
+      [{ shipId: ship.id, burn: 1, overload: null }],
+      map,
+      Math.random,
+    );
+    expect('error' in surrenderedResult).toBe(true);
+    if ('error' in surrenderedResult) {
+      expect(getErrorMessage(surrenderedResult.error)).toContain(
+        'cannot receive',
+      );
     }
   });
   it('captured ships cannot launch ordnance', () => {
@@ -3451,11 +3446,7 @@ describe('Grand Tour', () => {
       'Mercury',
       'Venus',
       'Terra',
-      'Luna',
       'Mars',
-      'Jupiter',
-      'Io',
-      'Callisto',
     ]);
     expect(tourState.scenarioRules.combatDisabled).toBe(true);
     expect(tourState.players[0].visitedBodies).toBeDefined();
@@ -3465,7 +3456,7 @@ describe('Grand Tour', () => {
   });
   it('does not pre-mark starting body as visited', () => {
     // Players must pass through checkpoint bodies during the tour.
-    expect(tourState.players[0].visitedBodies).not.toContain('Luna');
+    expect(tourState.players[0].visitedBodies).not.toContain('Terra');
     expect(tourState.players[1].visitedBodies).not.toContain('Mars');
   });
   it('gives both players shared bases for fuel', () => {
@@ -3514,9 +3505,9 @@ describe('Grand Tour', () => {
     tourState.players[0].visitedBodies = [
       ...must(tourState.scenarioRules.checkpointBodies),
     ];
-    // Land the ship at a Luna base
+    // Land the ship at home base
     const ship = must(tourState.ships.find((s) => s.owner === 0));
-    const homeBase = findBaseHexes(map, 'Luna')[0];
+    const homeBase = findBaseHexes(map, tourState.players[0].homeBody)[0];
     ship.position = homeBase;
     ship.lifecycle = 'landed';
     checkImmediateVictory(tourState, map);
@@ -3549,22 +3540,20 @@ describe('Grand Tour', () => {
     // normal target-body auto-land path never fires. Without the
     // return-leg branch in resolve-movement, the ship would just
     // circle home forever waiting for a manual LAND button click.
+    const homeBody = tourState.players[0].homeBody;
     tourState.players[0].visitedBodies = [
-      'Luna',
       ...must(tourState.scenarioRules.checkpointBodies),
     ];
 
-    // Place P0 in a speed-1 Luna orbit. Luna is a weak-gravity body
-    // whose gravity ring sits on the hex neighbors of Luna's center;
-    // pick a hex with Luna gravity and a velocity that keeps the ship
-    // on the ring so detectOrbit() returns 'Luna'.
-    const lunaGravityEntry = [...map.hexes.entries()].find(
-      ([, hex]) => hex.gravity?.bodyName === 'Luna',
+    // Place P0 on a base-adjacent gravity hex in a speed-1 orbit around home.
+    const homeBaseKey = hexKey(findBaseHexes(map, homeBody)[0]);
+    const homeGravityEntry = [...map.hexes.entries()].find(
+      ([key, hex]) => key === homeBaseKey && hex.gravity?.bodyName === homeBody,
     );
-    expect(lunaGravityEntry).toBeDefined();
-    const [lunaGravityKey, lunaGravityHex] = must(lunaGravityEntry);
-    const [q, r] = lunaGravityKey.split(',').map(Number);
-    const gravityDir = must(lunaGravityHex.gravity).direction;
+    expect(homeGravityEntry).toBeDefined();
+    const [homeGravityKey, homeGravityHex] = must(homeGravityEntry);
+    const [q, r] = homeGravityKey.split(',').map(Number);
+    const gravityDir = must(homeGravityHex.gravity).direction;
     const HEX_NEIGHBOURS = [
       { dq: 1, dr: 0 },
       { dq: 1, dr: -1 },
@@ -3573,8 +3562,8 @@ describe('Grand Tour', () => {
       { dq: -1, dr: 1 },
       { dq: 0, dr: 1 },
     ];
-    // Fly tangentially so the gravity deflection keeps us on Luna's
-    // ring rather than slinging us out of the gravity well.
+    // Fly tangentially so the gravity deflection keeps us on the home
+    // gravity ring so detectOrbit() returns homeBody.
     const tangentDir = (gravityDir + 1) % 6;
 
     const ship = must(tourState.ships.find((s) => s.owner === 0));
@@ -3669,5 +3658,54 @@ describe('Grand Tour', () => {
       { shipId: ship.id, burn: 0, overload: null },
     ]);
     expect(result.state.players[0].totalFuelSpent).toBe(must(initialFuel) + 1);
+  });
+});
+
+describe('Wave 1B input integer validation', () => {
+  it('rejects non-integer burn, overload, and torpedoAccel values', () => {
+    const state = createGameOrThrow(
+      SCENARIOS.biplanetary,
+      map,
+      asGameId('INT-VAL'),
+      findBaseHex,
+    );
+    const ship = must(state.ships.find((s) => s.owner === 0));
+    ship.lifecycle = 'active';
+    ship.position = { q: 10, r: 10 };
+
+    const badBurn = processAstrogation(
+      state,
+      0,
+      [{ shipId: ship.id, burn: 1.5, overload: null }],
+      map,
+      () => 0.5,
+    );
+    expect('error' in badBurn).toBe(true);
+
+    const badOverload = processAstrogation(
+      state,
+      0,
+      [{ shipId: ship.id, burn: 1, overload: 2.5 }],
+      map,
+      () => 0.5,
+    );
+    expect('error' in badOverload).toBe(true);
+
+    state.phase = 'ordnance';
+    const badTorpAccel = processOrdnance(
+      state,
+      0,
+      [
+        {
+          shipId: ship.id,
+          ordnanceType: 'torpedo',
+          torpedoAccel: 1.5,
+          torpedoAccelSteps: 1,
+        },
+      ],
+      map,
+      () => 0.5,
+    );
+    expect('error' in badTorpAccel).toBe(true);
   });
 });

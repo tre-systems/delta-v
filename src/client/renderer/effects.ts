@@ -205,10 +205,13 @@ const drawScreenFlashEffect = (
   const canvas = ctx.canvas;
   if (!canvas) return;
 
+  ctx.save?.();
+  ctx.setTransform?.(1, 0, 0, 1, 0, 0);
   ctx.fillStyle = effect.color;
   ctx.globalAlpha = alpha;
   ctx.fillRect(0, 0, canvas.width, canvas.height);
   ctx.globalAlpha = 1;
+  ctx.restore?.();
 };
 
 const drawGameOverExplosionEffect = (
@@ -216,8 +219,8 @@ const drawGameOverExplosionEffect = (
   effect: CombatEffect,
   progress: number,
 ): void => {
-  const maxRadius = 50;
-  const alpha = 1 - progress;
+  const maxRadius = reducedMotion() ? 22 : 50;
+  const alpha = (1 - progress) * (reducedMotion() ? 0.55 : 1);
 
   // Outer expanding ring
   const outerRadius = maxRadius * progress;

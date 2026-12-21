@@ -1094,4 +1094,167 @@ describe('MatchmakerDO', () => {
     expect(failRes.status).toBe(200);
     await expect(failRes.json()).resolves.toEqual({ matches: [] });
   });
+
+  it('returns 409 player_already_active instead of another waiter ticket if caller becomes active mid-enqueue', async () => {
+    vi.spyOn(Date, 'now').mockReturnValue(1_000);
+    const { matchmaker, initFetch } = createMatchmaker();
+
+    // Player A enqueues and waits.
+    const waiterRes = await matchmaker.fetch(
+      new Request('https://matchmaker.internal/enqueue', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          player: { playerKey: 'player_waiter_1', username: 'Waiter' },
+        }),
+      }),
+    );
+    expect(waiterRes.status).toBe(200);
+    const waiterPayload = (await waiterRes.json()) as {
+      status: string;
+      ticket: string;
+    };
+    expect(waiterPayload.status).toBe('queued');
+
+    // Simulate the race where Player B passes the initial upfront check, then
+    // becomes active in a live match before matchEntries() inspects them.
+    const findActiveSpy = vi.spyOn(
+      matchmaker as unknown as {
+        findActiveMatchForPlayer: (
+          playerKey: string,
+        ) => Promise<{ code: string; scenario: string } | null>;
+      },
+      'findActiveMatchForPlayer',
+    );
+    let bChecks = 0;
+    findActiveSpy.mockImplementation(async (playerKey: string) => {
+      if (playerKey === 'player_racer_2') {
+        bChecks += 1;
+        return bChecks === 1 ? null : { code: 'RACE1', scenario: 'duel' };
+      }
+      return null;
+    });
+
+    const racerRes = await matchmaker.fetch(
+      new Request('https://matchmaker.internal/enqueue', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          player: { playerKey: 'player_racer_2', username: 'Racer' },
+        }),
+      }),
+    );
+
+    expect(racerRes.status).toBe(409);
+    const racerBody = (await racerRes.json()) as Record<string, unknown>;
+    expect(racerBody).toMatchObject({
+      ok: false,
+      error: 'player_already_active',
+      hint: expect.stringContaining('RACE1'),
+    });
+    // Must NEVER return Waiter's ticket!
+    expect(racerBody.ticket).toBeUndefined();
+    expect(initFetch).not.toHaveBeenCalled();
+
+    // Waiter must still be safely queued.
+    const waiterStatus = await matchmaker.fetch(
+      new Request(`https://matchmaker.internal/ticket/${waiterPayload.ticket}`),
+    );
+    expect(waiterStatus.status).toBe(200);
+    await expect(waiterStatus.json()).resolves.toMatchObject({
+      status: 'queued',
+      ticket: waiterPayload.ticket,
+    });
+  });
+
+  it('prunes stale active waiters and keeps scanning to match with the next eligible waiter', async () => {
+    vi.spyOn(Date, 'now').mockReturnValue(1_000);
+    const { matchmaker, initFetch } = createMatchmaker();
+
+    // Queue Player A, then register Player A as active in a live match
+    // (simulating stale queue entry). Queue Player C in a different rendezvous
+    // first? No — if Player A is already queued, wait: enqueue Player A first,
+    // then mark A active, then enqueue Player C (A gets pruned when C arrives?
+    // To test A + C BOTH sitting in queue ahead of B, seed queue with A and C
+    // via two distinct scenarios or register A active AFTER A & C are in queue).
+    const resA = await matchmaker.fetch(
+      new Request('https://matchmaker.internal/enqueue', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          player: { playerKey: 'player_stale_a', username: 'Stale A' },
+        }),
+      }),
+    );
+    expect(resA.status).toBe(200);
+
+    // Seed a second waiter C directly behind stale waiter A so both are queued
+    // in the same scenario when B arrives.
+    const storageQueue =
+      (await (
+        matchmaker as unknown as {
+          readQueue: () => Promise<Array<Record<string, unknown>>>;
+        }
+      ).readQueue()) ?? [];
+    storageQueue.push({
+      ticket: 'TICKETC123456',
+      scenario: 'duel',
+      rendezvousCode: null,
+      agentSandbox: false,
+      player: { playerKey: 'player_valid_c', username: 'Valid C' },
+      queuedAt: 1_000,
+      lastSeenAt: 1_000,
+      status: 'queued',
+    });
+    await (
+      matchmaker as unknown as {
+        writeQueue: (entries: Array<Record<string, unknown>>) => Promise<void>;
+      }
+    ).writeQueue(storageQueue);
+
+    // Register Player A as active in a live match.
+    await matchmaker.fetch(
+      new Request('https://matchmaker.internal/live/register', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          code: 'LIVEA',
+          scenario: 'duel',
+          startedAt: 1_000,
+          playerKeys: ['player_stale_a', 'someone_else'],
+        }),
+      }),
+    );
+
+    // Player B enqueues: matchEntries hits stale Player A first, prunes A,
+    // and MUST keep scanning to match Player B with Valid C immediately!
+    const resB = await matchmaker.fetch(
+      new Request('https://matchmaker.internal/enqueue', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          player: { playerKey: 'player_fresh_b', username: 'Fresh B' },
+        }),
+      }),
+    );
+    expect(resB.status).toBe(200);
+    const payloadB = (await resB.json()) as {
+      status: string;
+      code?: string;
+      ticket: string;
+    };
+    expect(payloadB.status).toBe('matched');
+    expect(payloadB.code).toBeDefined();
+    expect(initFetch).toHaveBeenCalledTimes(1);
+
+    // Confirm Player C got matched in the same room and stale Player A was pruned.
+    const statusC = await matchmaker.fetch(
+      new Request('https://matchmaker.internal/ticket/TICKETC123456'),
+    );
+    expect(statusC.status).toBe(200);
+    await expect(statusC.json()).resolves.toMatchObject({
+      status: 'matched',
+      code: payloadB.code,
+    });
+  });
 });

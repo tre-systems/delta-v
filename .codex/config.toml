@@ -1,2 +1,3 @@
 [mcp_servers.delta-v]
 url = "https://delta-v.tre.systems/mcp"
+bearer_token_env_var = "DELTA_V_AGENT_TOKEN"

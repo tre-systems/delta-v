@@ -2,6 +2,7 @@ import { SHIP_STATS } from '../../shared/constants';
 import {
   type HexCoord,
   hexEqual,
+  hexKey,
   hexVecLength,
   pixelToHex,
 } from '../../shared/hex';
@@ -75,6 +76,14 @@ export const buildShipTooltipHtml = (
     `<div class="tt-stat">Speed: ${speed.toFixed(1)}</div>`,
   ];
 
+  if (ship.damage.disabledTurns > 0) {
+    parts.push(
+      `<div class="tt-warn">Hull: Disabled (${ship.damage.disabledTurns}T / 6T to destroy)</div>`,
+    );
+  } else {
+    parts.push('<div class="tt-stat">Hull: Intact (0/6 dmg)</div>');
+  }
+
   if (!isEnemy) {
     parts.push(
       `<div class="tt-stat">Fuel: ${formatCapacity(ship.fuel)}/${stats ? formatCapacity(stats.fuel) : '?'}</div>`,
@@ -85,12 +94,6 @@ export const buildShipTooltipHtml = (
         `<div class="tt-stat">Cargo: ${formatCapacity(stats.cargo - ship.cargoUsed)}/${formatCapacity(stats.cargo)}</div>`,
       );
     }
-  }
-
-  if (ship.damage.disabledTurns > 0) {
-    parts.push(
-      `<div class="tt-warn">Disabled: ${ship.damage.disabledTurns}T</div>`,
-    );
   }
 
   if (ship.lifecycle === 'landed') {
@@ -107,7 +110,7 @@ export const buildHudChromeInputFromViewModel = (
   clientState: ClientState,
 ): Omit<HUDInput, 'isMobile'> => ({
   turn: hud.turn,
-  phase: hud.phase,
+  phase: clientState === 'playing_movementAnim' ? 'movement' : hud.phase,
   isMyTurn: hud.isMyTurn,
   isSpectator: hud.isSpectator,
   activePlayer: hud.activePlayer,
@@ -190,7 +193,7 @@ export const createHudController = (deps: HudControllerDeps) => {
       }
       const burn = planning.burns.get(ship.id) ?? null;
 
-      if (burn === null) continue;
+      if (ship.lifecycle === 'landed' && burn === null) continue;
       const overload = planning.overloads.get(ship.id) ?? null;
       const weakGravityChoices = planning.weakGravityChoices.get(ship.id) ?? {};
       const course = computeCourse(ship, burn, map, {
@@ -261,29 +264,75 @@ export const createHudController = (deps: HudControllerDeps) => {
       const gameState = deps.getGameState();
       const worldPos = deps.renderer.camera.screenToWorld(screenX, screenY);
       const hoverHex = pixelToHex(worldPos, HEX_SIZE);
-      const ship = getTooltipShip(
-        gameState,
-        deps.getClientState(),
-        deps.getPlayerId(),
-        hoverHex,
-      );
+      const shipsAtHex = gameState
+        ? gameState.ships.filter((s) => {
+            if (s.lifecycle === 'destroyed') return false;
+            if (s.owner !== deps.getPlayerId() && !s.detected) return false;
+            return hexEqual(s.position, hoverHex);
+          })
+        : [];
+      const ship =
+        shipsAtHex[0] ??
+        getTooltipShip(
+          gameState,
+          deps.getClientState(),
+          deps.getPlayerId(),
+          hoverHex,
+        );
 
-      if (!ship || !gameState) {
+      let html: string | null = null;
+      if (ship && gameState) {
+        html = shipsAtHex
+          .map((s) =>
+            buildShipTooltipHtml(
+              gameState,
+              s,
+              deps.getPlayerId(),
+              deps.getMap(),
+            ),
+          )
+          .join('<hr class="tt-sep">');
+      } else if (
+        gameState &&
+        !TOOLTIP_HIDDEN_STATES.has(deps.getClientState())
+      ) {
+        const map = deps.getMap();
+        const ord = gameState.ordnance.find(
+          (o) => o.lifecycle !== 'destroyed' && hexEqual(o.position, hoverHex),
+        );
+        if (ord) {
+          const isEnemy = ord.owner !== deps.getPlayerId();
+          const label = ord.type.charAt(0).toUpperCase() + ord.type.slice(1);
+          html = [
+            `<div class="${isEnemy ? 'tt-enemy' : 'tt-name'}">${isEnemy ? 'Enemy' : 'Friendly'} ${label}</div>`,
+            `<div class="tt-stat">Speed: ${hexVecLength(ord.velocity).toFixed(1)}</div>`,
+            `<div class="tt-stat">Turns left: ${ord.turnsRemaining}</div>`,
+          ].join('');
+        } else {
+          const hexInfo = map.hexes.get(hexKey(hoverHex));
+          if (hexInfo?.gravity?.strength === 'weak') {
+            html = `<div class="tt-name">${hexInfo.gravity.bodyName} Moon Gravity</div><div class="tt-stat">Weak gravity — click G circle to ignore</div>`;
+          } else if (hexInfo?.gravity) {
+            html = `<div class="tt-name">${hexInfo.gravity.bodyName} Gravity Well</div><div class="tt-stat">Pulls ships on the following turn</div>`;
+          }
+        }
+      }
+
+      if (!html) {
         hide(deps.tooltipEl);
         return;
       }
-      setTrustedHTML(
-        deps.tooltipEl,
-        buildShipTooltipHtml(
-          gameState,
-          ship,
-          deps.getPlayerId(),
-          deps.getMap(),
-        ),
-      );
+      setTrustedHTML(deps.tooltipEl, html);
       show(deps.tooltipEl, 'block');
-      deps.tooltipEl.style.left = `${screenX + 12}px`;
-      deps.tooltipEl.style.top = `${screenY - 10}px`;
+      const margin = 10;
+      const tipW = deps.tooltipEl.offsetWidth || 180;
+      const tipH = deps.tooltipEl.offsetHeight || 96;
+      const maxX = Math.max(margin, window.innerWidth - tipW - margin);
+      const maxY = Math.max(margin, window.innerHeight - tipH - margin);
+      const left = Math.min(Math.max(margin, screenX + 12), maxX);
+      const top = Math.min(Math.max(margin, screenY - 10), maxY);
+      deps.tooltipEl.style.left = `${left}px`;
+      deps.tooltipEl.style.top = `${top}px`;
     },
 
     logScenarioBriefing: () => {

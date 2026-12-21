@@ -112,7 +112,7 @@ const BODY_DEFS: BodyDefinition[] = [
   },
   {
     name: 'Io',
-    center: { q: -1, r: -15 },
+    center: { q: -1, r: -14 },
     surfaceRadius: 0,
     gravityRings: 1,
     gravityStrength: 'weak',
@@ -123,7 +123,7 @@ const BODY_DEFS: BodyDefinition[] = [
   },
   {
     name: 'Callisto',
-    center: { q: -4, r: -16 },
+    center: { q: -5, r: -16 },
     surfaceRadius: 0,
     gravityRings: 1,
     gravityStrength: 'weak',
@@ -191,7 +191,6 @@ const ASTEROID_BELT_HEXES: HexCoord[] = [
   { q: 3, r: -6 },
   { q: 4, r: -13 },
   { q: 4, r: -7 },
-  { q: 4, r: -6 },
   { q: 5, r: -14 },
   { q: 6, r: -14 },
   { q: 8, r: -17 },
@@ -288,6 +287,8 @@ export const buildSolarSystemMap = (): SolarSystemMap => {
     return hex;
   };
 
+  // Pass 1: populate all celestial body surfaces before any gravity rings are
+  // generated so a parent body's gravity ring never stamps onto a moon surface.
   for (const def of BODY_DEFS) {
     const surfaceHexes: HexCoord[] = [];
 
@@ -310,6 +311,17 @@ export const buildSolarSystemMap = (): SolarSystemMap => {
       };
     }
 
+    bodies.push({
+      name: def.name,
+      center: def.center,
+      surfaceRadius: def.surfaceRadius,
+      color: def.color,
+      renderRadius: def.renderRadius,
+    });
+  }
+
+  // Pass 2: populate bases and gravity rings, skipping any body surface hex.
+  for (const def of BODY_DEFS) {
     for (const dir of def.baseDirections) {
       let baseHex = def.center;
 
@@ -352,14 +364,6 @@ export const buildSolarSystemMap = (): SolarSystemMap => {
         gravityBodies.add(def.name);
       }
     }
-
-    bodies.push({
-      name: def.name,
-      center: def.center,
-      surfaceRadius: def.surfaceRadius,
-      color: def.color,
-      renderRadius: def.renderRadius,
-    });
   }
 
   for (const asteroidHex of generateAsteroidHexes()) {

@@ -326,6 +326,22 @@ describe('analyzeHexLine', () => {
     expect(definiteKeys.has(asHexKey('0,0'))).toBe(true);
     expect(definiteKeys.has(asHexKey('1,1'))).toBe(true);
   });
+
+  it('separates (1, 1, -2) hexside grazes symmetrically with asymmetric nudge', () => {
+    const forward = analyzeHexLine({ q: 0, r: 0 }, { q: 1, r: 1 });
+    expect(forward.definite).toEqual([
+      { q: 0, r: 0 },
+      { q: 1, r: 1 },
+    ]);
+    expect(forward.ambiguousPairs).toHaveLength(1);
+    const forwardKeys = forward.ambiguousPairs[0].map(hexKey).sort();
+    expect(forwardKeys).toEqual(['0,1', '1,0']);
+
+    const reverse = analyzeHexLine({ q: 1, r: 1 }, { q: 0, r: 0 });
+    expect(reverse.ambiguousPairs).toHaveLength(1);
+    const reverseKeys = reverse.ambiguousPairs[0].map(hexKey).sort();
+    expect(reverseKeys).toEqual(['0,1', '1,0']);
+  });
 });
 
 describe('isHexKey', () => {

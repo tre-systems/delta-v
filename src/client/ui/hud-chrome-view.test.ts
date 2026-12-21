@@ -24,9 +24,10 @@ const installFixture = () => {
     <div id="latencyInfo"></div>
     <div id="fleetStatus"></div>
     <div id="hudBottomButtons" class="hud-bottom-buttons is-empty"></div>
-    <div id="helpOverlay" hidden>
-      <button id="helpCloseBtn"></button>
+    <div id="helpOverlay" hidden tabindex="-1">
+      <h2 id="helpTitle" tabindex="-1">How to Play</h2>
       <div id="help-group-movement" style="height: 400px">Movement</div>
+      <button id="helpCloseBtn"></button>
     </div>
     <button id="helpBtn"></button>
     <button id="soundBtn"></button>
@@ -258,15 +259,15 @@ describe('HUDChromeView', () => {
 
     const helpBtn = document.getElementById('helpBtn') as HTMLButtonElement;
     helpBtn.focus();
+    const helpOverlay = document.getElementById('helpOverlay') as HTMLElement;
+    const helpTitle = document.getElementById('helpTitle') as HTMLElement;
+    helpOverlay.scrollTop = 250;
     view.toggleHelpOverlay();
     await Promise.resolve();
-    const helpOverlay = document.getElementById('helpOverlay') as HTMLElement;
-    const helpCloseBtn = document.getElementById(
-      'helpCloseBtn',
-    ) as HTMLButtonElement;
     expect(helpOverlay.hasAttribute('hidden')).toBe(false);
     expect(helpOverlay.style.display).toBe('flex');
-    expect(document.activeElement).toBe(helpCloseBtn);
+    expect(helpOverlay.scrollTop).toBe(0);
+    expect(document.activeElement).toBe(helpTitle);
     view.toggleHelpOverlay();
     await Promise.resolve();
     expect(helpOverlay.hasAttribute('hidden')).toBe(true);
@@ -364,6 +365,7 @@ describe('HUDChromeView', () => {
     });
 
     const helpBtn = document.getElementById('helpBtn') as HTMLButtonElement;
+    const helpTitle = document.getElementById('helpTitle') as HTMLElement;
     const helpCloseBtn = document.getElementById(
       'helpCloseBtn',
     ) as HTMLButtonElement;
@@ -373,6 +375,17 @@ describe('HUDChromeView', () => {
     view.toggleHelpOverlay();
     await Promise.resolve();
 
+    expect(document.activeElement).toBe(helpTitle);
+
+    // Shift+Tab from the top heading wraps to the last focusable button
+    const shiftTabEvent = new KeyboardEvent('keydown', {
+      key: 'Tab',
+      shiftKey: true,
+      bubbles: true,
+      cancelable: true,
+    });
+    helpTitle.dispatchEvent(shiftTabEvent);
+    expect(shiftTabEvent.defaultPrevented).toBe(true);
     expect(document.activeElement).toBe(helpCloseBtn);
 
     const tabEvent = new KeyboardEvent('keydown', {

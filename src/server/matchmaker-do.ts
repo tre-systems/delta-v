@@ -144,6 +144,31 @@ const isRetainableMatchedEntry = (entry: QueueEntry, now: number): boolean =>
   entry.matched !== undefined &&
   now - entry.lastSeenAt <= MATCH_RESULT_TTL_MS;
 
+const isEligibleMatchCandidate = (
+  candidate: QueueEntry,
+  target: Pick<
+    QueueEntry,
+    'ticket' | 'player' | 'scenario' | 'rendezvousCode' | 'agentSandbox'
+  >,
+  now: number,
+): boolean =>
+  isActiveQueueEntry(candidate, now) &&
+  candidate.ticket !== target.ticket &&
+  candidate.player.playerKey !== target.player.playerKey &&
+  candidate.scenario === target.scenario &&
+  candidate.rendezvousCode === target.rendezvousCode &&
+  (candidate.agentSandbox === true) === (target.agentSandbox === true);
+
+type ActiveMatchRef = { code: string; scenario: string };
+
+type MatchEntriesResult =
+  | {
+      ok: true;
+      entries: QueueEntry[];
+      leftActiveMatch: ActiveMatchRef | null;
+    }
+  | { ok: false };
+
 const normalizeRendezvousCode = (raw: unknown): string | null | undefined => {
   if (raw === undefined) {
     return undefined;
@@ -556,104 +581,154 @@ export class MatchmakerDO extends DurableObject<Env> {
     entries: QueueEntry[],
     leftIndex: number,
     rightIndex: number,
-  ): Promise<QueueEntry[] | null> {
-    const left = entries[leftIndex];
-    const right = entries[rightIndex];
+    now = Date.now(),
+  ): Promise<MatchEntriesResult> {
+    let working = [...entries];
+    let currentLeftIndex = leftIndex;
+    let currentRightIndex = rightIndex;
+    const left = working[currentLeftIndex];
 
-    if (!left || !right) {
-      return null;
+    if (!left) {
+      return { ok: false };
     }
 
-    const [leftActive, rightActive] = await Promise.all([
-      this.findActiveMatchForPlayer(left.player.playerKey),
-      this.findActiveMatchForPlayer(right.player.playerKey),
-    ]);
-    if (leftActive || rightActive) {
-      return entries.filter(
-        (_entry, index) =>
-          !(
-            (leftActive && index === leftIndex) ||
-            (rightActive && index === rightIndex)
-          ),
-      );
-    }
-
-    const seatZeroUsesLeft = Math.random() < 0.5;
-    const seatZeroPlayer = seatZeroUsesLeft ? left.player : right.player;
-    const seatOnePlayer = seatZeroUsesLeft ? right.player : left.player;
-
-    // Both entries are matched on scenario before reaching matchEntries,
-    // so left.scenario and right.scenario agree — pick either.
-    const room = await this.allocateQuickMatchRoom(
-      left.scenario,
-      [seatZeroPlayer, seatOnePlayer],
-      left.agentSandbox === true,
+    const leftActive = await this.findActiveMatchForPlayer(
+      left.player.playerKey,
     );
 
-    if (!room) {
-      return null;
-    }
+    while (currentRightIndex >= 0) {
+      const right = working[currentRightIndex];
+      if (!right) {
+        return { ok: false };
+      }
 
-    const now = Date.now();
-    entries[leftIndex] = {
-      ...left,
-      status: 'matched',
-      lastSeenAt: now,
-      matched: this.buildMatchedResponse(
-        left.ticket,
-        left.scenario,
-        left.agentSandbox === true,
-        room.code,
-        seatZeroUsesLeft ? room.playerTokens[0] : room.playerTokens[1],
-      ),
-    };
-
-    entries[rightIndex] = {
-      ...right,
-      status: 'matched',
-      lastSeenAt: now,
-      matched: this.buildMatchedResponse(
-        right.ticket,
-        right.scenario,
-        right.agentSandbox === true,
-        room.code,
-        seatZeroUsesLeft ? room.playerTokens[1] : room.playerTokens[0],
-      ),
-    };
-
-    // Emit role labels rather than the credential-shaped player keys.
-    // The pairing event still tells operators "agent vs human" / "bot
-    // filled" plus the room code, which is enough for live diagnostics
-    // without immortalising the keys in the 30-day events table.
-    reportMatchmakerEvent(this.ctx, this.env, 'matchmaker_paired', {
-      code: room.code,
-      scenario: right.scenario,
-      leftRole: playerKeyRole(left.player.playerKey),
-      rightRole: playerKeyRole(right.player.playerKey),
-      seat0Role: playerKeyRole(seatZeroPlayer.playerKey),
-      seat1Role: playerKeyRole(seatOnePlayer.playerKey),
-      waitMsLeft: now - left.queuedAt,
-      waitMsRight: now - right.queuedAt,
-      officialBotMatch: hasOfficialQuickMatchBot([left.player, right.player]),
-      agentSandbox: left.agentSandbox === true,
-    });
-
-    if (left.agentSandbox !== true) {
-      this.ctx.waitUntil(
-        Promise.all([
-          this.ensureLeaderboardProfile(
-            left.player,
-            left.leaderboardAgentVerified ?? false,
-          ),
-          this.ensureLeaderboardProfile(
-            right.player,
-            right.leaderboardAgentVerified ?? false,
-          ),
-        ]),
+      const rightActive = await this.findActiveMatchForPlayer(
+        right.player.playerKey,
       );
+
+      if (leftActive) {
+        return {
+          ok: true,
+          entries: working.filter(
+            (_entry, index) =>
+              !(
+                index === currentLeftIndex ||
+                (rightActive && index === currentRightIndex)
+              ),
+          ),
+          leftActiveMatch: leftActive,
+        };
+      }
+
+      if (rightActive) {
+        working = working.filter(
+          (_entry, index) => index !== currentRightIndex,
+        );
+        if (currentRightIndex < currentLeftIndex) {
+          currentLeftIndex -= 1;
+        }
+        const currentLeft = working[currentLeftIndex];
+        if (!currentLeft) {
+          return { ok: true, entries: working, leftActiveMatch: null };
+        }
+        currentRightIndex = working.findIndex((entry) =>
+          isEligibleMatchCandidate(entry, currentLeft, now),
+        );
+        continue;
+      }
+
+      const currentLeft = working[currentLeftIndex];
+      if (!currentLeft) {
+        return { ok: false };
+      }
+
+      const seatZeroUsesLeft = Math.random() < 0.5;
+      const seatZeroPlayer = seatZeroUsesLeft
+        ? currentLeft.player
+        : right.player;
+      const seatOnePlayer = seatZeroUsesLeft
+        ? right.player
+        : currentLeft.player;
+
+      // Both entries are matched on scenario before reaching matchEntries,
+      // so currentLeft.scenario and right.scenario agree — pick either.
+      const room = await this.allocateQuickMatchRoom(
+        currentLeft.scenario,
+        [seatZeroPlayer, seatOnePlayer],
+        currentLeft.agentSandbox === true ||
+          Boolean(currentLeft.rendezvousCode),
+      );
+
+      if (!room) {
+        return { ok: false };
+      }
+
+      const matchedAt = Date.now();
+      working[currentLeftIndex] = {
+        ...currentLeft,
+        status: 'matched',
+        lastSeenAt: matchedAt,
+        matched: this.buildMatchedResponse(
+          currentLeft.ticket,
+          currentLeft.scenario,
+          currentLeft.agentSandbox === true,
+          room.code,
+          seatZeroUsesLeft ? room.playerTokens[0] : room.playerTokens[1],
+        ),
+      };
+
+      working[currentRightIndex] = {
+        ...right,
+        status: 'matched',
+        lastSeenAt: matchedAt,
+        matched: this.buildMatchedResponse(
+          right.ticket,
+          right.scenario,
+          right.agentSandbox === true,
+          room.code,
+          seatZeroUsesLeft ? room.playerTokens[1] : room.playerTokens[0],
+        ),
+      };
+
+      // Emit role labels rather than the credential-shaped player keys.
+      // The pairing event still tells operators "agent vs human" / "bot
+      // filled" plus the room code, which is enough for live diagnostics
+      // without immortalising the keys in the 30-day events table.
+      reportMatchmakerEvent(this.ctx, this.env, 'matchmaker_paired', {
+        code: room.code,
+        scenario: right.scenario,
+        leftRole: playerKeyRole(currentLeft.player.playerKey),
+        rightRole: playerKeyRole(right.player.playerKey),
+        seat0Role: playerKeyRole(seatZeroPlayer.playerKey),
+        seat1Role: playerKeyRole(seatOnePlayer.playerKey),
+        waitMsLeft: matchedAt - currentLeft.queuedAt,
+        waitMsRight: matchedAt - right.queuedAt,
+        officialBotMatch: hasOfficialQuickMatchBot([
+          currentLeft.player,
+          right.player,
+        ]),
+        agentSandbox: currentLeft.agentSandbox === true,
+      });
+
+      if (currentLeft.agentSandbox !== true) {
+        this.ctx.waitUntil(
+          Promise.all([
+            this.ensureLeaderboardProfile(
+              currentLeft.player,
+              currentLeft.leaderboardAgentVerified ?? false,
+            ),
+            this.ensureLeaderboardProfile(
+              right.player,
+              right.leaderboardAgentVerified ?? false,
+            ),
+          ]),
+        );
+      }
+
+      return { ok: true, entries: working, leftActiveMatch: null };
     }
 
-    return entries;
+    return { ok: true, entries: working, leftActiveMatch: null };
   }
 
   private async fillQueuedEntryWithBot(
@@ -661,7 +736,7 @@ export class MatchmakerDO extends DurableObject<Env> {
     humanIndex: number,
     botProfile: PublicPlayerProfile,
     now: number,
-  ): Promise<QueueEntry[] | null> {
+  ): Promise<MatchEntriesResult> {
     const human = entries[humanIndex];
 
     if (
@@ -669,12 +744,13 @@ export class MatchmakerDO extends DurableObject<Env> {
       human.status !== 'queued' ||
       entries.length >= MAX_ACTIVE_QUEUE_ENTRIES
     ) {
-      return null;
+      return { ok: false };
     }
 
+    const botTicket = `bot_${human.ticket}`;
     const working = [...entries];
     working.push({
-      ticket: `bot_${human.ticket}`,
+      ticket: botTicket,
       scenario: human.scenario,
       rendezvousCode: human.rendezvousCode,
       agentSandbox: human.agentSandbox,
@@ -684,7 +760,22 @@ export class MatchmakerDO extends DurableObject<Env> {
       status: 'queued',
     });
 
-    return this.matchEntries(working, humanIndex, working.length - 1);
+    const result = await this.matchEntries(
+      working,
+      humanIndex,
+      working.length - 1,
+      now,
+    );
+    if (!result.ok) {
+      return result;
+    }
+    if (result.leftActiveMatch) {
+      return {
+        ...result,
+        entries: result.entries.filter((entry) => entry.ticket !== botTicket),
+      };
+    }
+    return result;
   }
 
   private async handleEnqueue(request: Request): Promise<Response> {
@@ -762,6 +853,7 @@ export class MatchmakerDO extends DurableObject<Env> {
         );
       }
 
+      let leftActiveMatch: ActiveMatchRef | null = null;
       if (
         existing.status === 'queued' &&
         requestPayload.acceptOfficialBotMatch &&
@@ -769,58 +861,68 @@ export class MatchmakerDO extends DurableObject<Env> {
         isOfficialQuickMatchBotEnabled(this.env) &&
         now - existing.queuedAt >= OFFICIAL_QUICK_MATCH_BOT_WAIT_MS
       ) {
-        const matchedEntries = await this.fillQueuedEntryWithBot(
+        const matchResult = await this.fillQueuedEntryWithBot(
           entries,
           existingIndex,
           buildOfficialQuickMatchBotProfile(),
           now,
         );
 
-        if (!matchedEntries) {
+        if (!matchResult.ok) {
           return new Response('Failed to allocate quick match', {
             status: 503,
           });
         }
 
-        entries = matchedEntries;
-        reportMatchmakerEvent(
-          this.ctx,
-          this.env,
-          'matchmaker_official_bot_filled',
-          {
-            ticket: existing.ticket,
-            scenario: existing.scenario,
-            playerRole: playerKeyRole(existing.player.playerKey),
-            waitedMs: now - existing.queuedAt,
-          },
-        );
+        entries = matchResult.entries;
+        leftActiveMatch = matchResult.leftActiveMatch;
+        if (!leftActiveMatch) {
+          reportMatchmakerEvent(
+            this.ctx,
+            this.env,
+            'matchmaker_official_bot_filled',
+            {
+              ticket: existing.ticket,
+              scenario: existing.scenario,
+              playerRole: playerKeyRole(existing.player.playerKey),
+              waitedMs: now - existing.queuedAt,
+            },
+          );
+        }
       }
 
       await this.writeQueue(entries);
+      const currentExisting = entries.find(
+        (entry) => entry.ticket === existing.ticket,
+      );
+      if (!currentExisting) {
+        return playerAlreadyActiveResponse(
+          requestPayload.player.playerKey,
+          leftActiveMatch ??
+            (await this.findActiveMatchForPlayer(
+              requestPayload.player.playerKey,
+            )),
+        );
+      }
+
       return Response.json(
-        entries[existingIndex]?.matched ??
-          buildQueuedResponse(
-            {
-              ticket: entries[existingIndex]?.ticket ?? existing.ticket,
-              scenario: entries[existingIndex]?.scenario ?? existing.scenario,
-              agentSandbox:
-                (entries[existingIndex]?.agentSandbox ??
-                  existing.agentSandbox) === true,
-              queuedAt: entries[existingIndex]?.queuedAt ?? existing.queuedAt,
-            },
-            now,
-            this.env,
-          ),
+        currentExisting.matched ??
+          buildQueuedResponse(currentExisting, now, this.env),
       );
     }
 
-    const humanMatchIndex = entries.findIndex(
-      (entry) =>
-        isActiveQueueEntry(entry, now) &&
-        entry.player.playerKey !== requestPayload.player.playerKey &&
-        entry.scenario === requestPayload.scenario &&
-        entry.rendezvousCode === requestPayload.rendezvousCode &&
-        (entry.agentSandbox === true) === requestPayload.agentSandbox,
+    const humanMatchIndex = entries.findIndex((entry) =>
+      isEligibleMatchCandidate(
+        entry,
+        {
+          ticket: '',
+          player: requestPayload.player,
+          scenario: requestPayload.scenario,
+          rendezvousCode: requestPayload.rendezvousCode,
+          agentSandbox: requestPayload.agentSandbox,
+        },
+        now,
+      ),
     );
 
     // Reject new enqueues once storage is saturated. The cap counts
@@ -850,25 +952,34 @@ export class MatchmakerDO extends DurableObject<Env> {
       status: 'queued',
     });
 
+    let leftActiveMatch: ActiveMatchRef | null = null;
     if (humanMatchIndex >= 0) {
-      const matchedEntries = await this.matchEntries(
+      const matchResult = await this.matchEntries(
         entries,
         entries.length - 1,
         humanMatchIndex,
+        now,
       );
 
-      if (!matchedEntries) {
+      if (!matchResult.ok) {
         return new Response('Failed to allocate quick match', { status: 503 });
       }
 
-      entries = matchedEntries;
+      entries = matchResult.entries;
+      leftActiveMatch = matchResult.leftActiveMatch;
     }
 
     await this.writeQueue(entries);
-    const current = entries.at(-1);
+    const current = entries.find((entry) => entry.ticket === ticket);
 
     if (!current) {
-      return new Response('Failed to allocate quick match', { status: 503 });
+      return playerAlreadyActiveResponse(
+        requestPayload.player.playerKey,
+        leftActiveMatch ??
+          (await this.findActiveMatchForPlayer(
+            requestPayload.player.playerKey,
+          )),
+      );
     }
 
     return Response.json(
@@ -933,20 +1044,32 @@ export class MatchmakerDO extends DurableObject<Env> {
         const working = [...entries];
         working.push(botEntry);
         const botIndex = working.length - 1;
-        const matchedEntries = await this.matchEntries(
+        const matchResult = await this.matchEntries(
           working,
           index,
           botIndex,
+          now,
         );
 
-        if (!matchedEntries) {
+        if (!matchResult.ok) {
           return new Response('Failed to allocate quick match', {
             status: 503,
           });
         }
 
-        await this.writeQueue(matchedEntries);
-        const humanRow = matchedEntries.find((e) => e.ticket === ticket);
+        if (matchResult.leftActiveMatch) {
+          const cleaned = matchResult.entries.filter(
+            (e) => e.ticket !== botTicket,
+          );
+          await this.writeQueue(cleaned);
+          return playerAlreadyActiveResponse(
+            current.player.playerKey,
+            matchResult.leftActiveMatch,
+          );
+        }
+
+        await this.writeQueue(matchResult.entries);
+        const humanRow = matchResult.entries.find((e) => e.ticket === ticket);
         if (!humanRow?.matched) {
           return new Response('Failed to resolve quick match', { status: 500 });
         }
@@ -984,6 +1107,19 @@ export class MatchmakerDO extends DurableObject<Env> {
       return this.handleStatus(ticketMatch[1]);
     }
 
+    if (ticketMatch && request.method === 'DELETE') {
+      const now = Date.now();
+      const entries = this.pruneQueue(await this.readQueue(), now);
+      const nextEntries = entries.filter(
+        (entry) =>
+          !(entry.ticket === ticketMatch[1] && entry.status === 'queued'),
+      );
+      if (nextEntries.length !== entries.length) {
+        await this.writeQueue(nextEntries);
+      }
+      return new Response(null, { status: 204 });
+    }
+
     // Live match registry (folded from former LiveRegistryDO)
     if (url.pathname === '/live/register' && request.method === 'POST') {
       const body = (await request.json()) as StoredLiveMatchEntry;
@@ -1006,12 +1142,17 @@ export class MatchmakerDO extends DurableObject<Env> {
       const map = await this.loadLiveMatches();
       const now = Date.now();
       const includeHidden = url.searchParams.get('includeHidden') === '1';
+      const playerKeyFilter = url.searchParams.get('playerKey');
       const entries: LiveMatchEntry[] = [];
       for (const entry of map.values()) {
         const visible = entry.publicVisible !== false;
+        const matchesPlayer =
+          !playerKeyFilter ||
+          (entry.playerKeys?.includes(playerKeyFilter) ?? false);
         if (
           now - entry.startedAt <= MAX_LIVE_AGE_MS &&
-          (visible || includeHidden)
+          (visible || includeHidden) &&
+          matchesPlayer
         ) {
           entries.push({
             code: entry.code,

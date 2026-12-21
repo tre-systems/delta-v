@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no, viewport-fit=cover">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <meta name="theme-color" content="#0c1220">
   <meta name="description" content="Real-time multiplayer tactical space combat with vector movement and orbital gravity.">
   <link rel="canonical" href="https://delta-v.tre.systems/">
@@ -116,6 +116,14 @@
       <div id="menuOfflineBanner" class="menu-offline-banner" role="status" aria-live="polite" hidden>
         <strong>You're offline.</strong> Online matches, leaderboard and match history are unavailable — Play vs AI still works.
       </div>
+      <div id="resumeMatchBanner" class="menu-surface menu-resume-banner" role="region" aria-label="Resume saved match" hidden>
+        <div class="menu-section-heading">Match in progress</div>
+        <div id="resumeMatchMeta" class="menu-resume-meta"></div>
+        <div class="menu-resume-actions">
+          <button type="button" id="resumeMatchBtn" data-testid="resumeMatchBtn" class="btn btn-primary">Resume Match</button>
+          <button type="button" id="dismissResumeBtn" data-testid="dismissResumeBtn" class="btn btn-secondary">Discard</button>
+        </div>
+      </div>
       <div class="menu-surface menu-surface-primary">
         <div class="menu-section-heading">Play solo</div>
         <div id="aiSection" class="ai-section">
@@ -128,6 +136,13 @@
               <button type="button" class="btn btn-difficulty" data-difficulty="hard" role="radio" aria-checked="false">Hard</button>
             </div>
           </div>
+        </div>
+        <div id="trainingHighlight" class="menu-training-highlight" hidden>
+          <button type="button" id="trainingFlightMenuBtn" data-testid="trainingFlightMenuBtn" class="btn btn-training-menu">
+            <span class="menu-training-badge">New pilot?</span>
+            <span class="menu-training-cta">Start Training Flight</span>
+          </button>
+          <div class="menu-surface-note">Guided Easy flight to learn burns, gravity, and landing.</div>
         </div>
       </div>
       <div class="menu-surface menu-surface-online">
@@ -199,6 +214,16 @@
     <div class="menu-content">
       <h2 class="scenario-title">Choose Your Mission</h2>
       <p class="scenario-intro">Missions are arranged from flight basics to fleet command.</p>
+      <div id="scenarioAiControls" class="scenario-ai-controls" hidden>
+        <div class="difficulty-group">
+          <div class="difficulty-label" id="scenarioDifficultyLabel">AI Difficulty</div>
+          <div id="scenarioDifficultySelect" class="difficulty-select" role="radiogroup" aria-labelledby="scenarioDifficultyLabel">
+            <button type="button" class="btn btn-difficulty" data-difficulty="easy" role="radio" aria-checked="false">Easy</button>
+            <button type="button" class="btn btn-difficulty active" data-difficulty="normal" role="radio" aria-checked="true">Normal</button>
+            <button type="button" class="btn btn-difficulty" data-difficulty="hard" role="radio" aria-checked="false">Hard</button>
+          </div>
+        </div>
+      </div>
       <div id="scenarioList"></div>
       <button id="backBtn" class="btn btn-secondary">Back</button>
     </div>
@@ -244,6 +269,10 @@
       <span id="turnTimer" class="turn-timer"></span>
     </div>
     <span id="latencyInfo" class="latency-text"></span>
+    <div id="mapZoomControls" class="hud-zoom-controls" aria-label="Map zoom">
+      <button type="button" id="zoomInBtn" class="hud-zoom-btn" title="Zoom in (+)" aria-label="Zoom in">+</button>
+      <button type="button" id="zoomOutBtn" class="hud-zoom-btn" title="Zoom out (-)" aria-label="Zoom out">&minus;</button>
+    </div>
     <div id="bottomBar" class="hud-bottom">
       <div id="hudBottomButtons" class="hud-bottom-buttons is-empty">
         <button id="undoBtn" class="btn btn-secondary" hidden><svg class="btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9h11a5 5 0 0 1 0 10H9"/><polyline points="8 4 4 9 8 14"/></svg><span class="btn-label">UNDO</span></button>
@@ -288,6 +317,10 @@
 
   <!-- Game log panel -->
   <div id="gameLog" data-testid="gameLog" class="game-log" hidden>
+    <div class="game-log-header">
+      <span class="game-log-title">Flight Log</span>
+      <button type="button" id="gameLogCloseBtn" class="game-log-close-btn" title="Collapse log (L)" aria-label="Collapse game log">&times;</button>
+    </div>
     <div id="logEntries" data-testid="logEntries" class="log-entries" role="log" aria-live="polite" aria-relevant="additions text"></div>
     <div id="chatInputRow" data-testid="chatInputRow" class="chat-input-row" hidden>
       <input id="chatInput" data-testid="chatInput" class="chat-input" type="text" maxlength="200"
@@ -358,6 +391,7 @@
       </div>
     </div>
     <span id="replayBarStatus" class="replay-bar-status"></span>
+    <button type="button" id="replayBarSummaryBtn" class="replay-btn replay-btn-summary" hidden>Back to Summary</button>
   </div>
 
   <!-- Scenario briefing -->
@@ -375,9 +409,9 @@
   </div>
 
   <!-- Help overlay -->
-  <div id="helpOverlay" data-testid="helpOverlay" class="screen screen-page" hidden role="dialog" aria-modal="true" aria-labelledby="helpTitle" aria-describedby="helpIntro">
+  <div id="helpOverlay" data-testid="helpOverlay" class="screen screen-page" hidden tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="helpTitle" aria-describedby="helpIntro">
     <div class="menu-content help-content">
-      <h2 id="helpTitle" class="scenario-title">How to Play</h2>
+      <h2 id="helpTitle" class="scenario-title" tabindex="-1">How to Play</h2>
       <p id="helpIntro" class="help-intro">Tactical hex-based space combat. Plot burns, ride gravity, and outfly the enemy.</p>
 
       <nav class="help-toc" aria-label="Help sections">
@@ -713,6 +747,7 @@
           <div class="help-row keyboard-only"><span class="help-key">Click arrow / 1-6</span> Set burn</div>
           <div class="help-row keyboard-only"><span class="help-key">Shift+1-6</span> Toggle overload</div>
           <div class="help-row keyboard-only"><span class="help-key">0</span> Clear burn</div>
+          <div class="help-row keyboard-only"><span class="help-key">X</span> Skip ship (drift)</div>
           <div class="help-row keyboard-only"><span class="help-key">Tab</span> Cycle ships</div>
           <div class="help-row keyboard-only"><span class="help-key">Enter</span> Confirm turn</div>
           <div class="help-row keyboard-only"><span class="help-key">Esc</span> Deselect</div>
@@ -723,7 +758,8 @@
           <div class="help-row"><span class="help-key">T</span> Launch torpedo</div>
           <div class="help-row"><span class="help-key">K</span> Launch nuke</div>
           <div class="help-row"><span class="help-key">1-6</span> Set torpedo boost</div>
-          <div class="help-row"><span class="help-key">Enter</span> Skip</div>
+          <div class="help-row"><span class="help-key">X</span> Skip ship</div>
+          <div class="help-row"><span class="help-key">Enter</span> Confirm / skip</div>
         </div>
         <div class="help-section">
           <h4>Combat</h4>

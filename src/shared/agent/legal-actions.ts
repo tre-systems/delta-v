@@ -1,7 +1,9 @@
 // Structured "what is legal right now" metadata for agents.
 // Keeps LLMs off-leash from inventing illegal ship IDs or phase-wrong actions.
 
+import { canAttack } from '../combat';
 import { isUnlimited, SHIP_STATS } from '../constants';
+import { canLaunchOrdnance } from '../engine/util';
 import type { GameState, PlayerId } from '../types/domain';
 import { allowedActionTypesForPhase } from './candidates';
 import { DIRECTION_NAMES } from './describe';
@@ -27,11 +29,10 @@ export const buildLegalActionInfo = (
       const stats = SHIP_STATS[s.type];
       const isActive = s.lifecycle === 'active';
       const canManeuver =
-        (isActive || s.lifecycle === 'landed') && s.damage.disabledTurns === 0;
-      const isOperational =
-        s.damage.disabledTurns === 0 ||
-        stats.operatesAtD1 ||
-        stats.operatesWhileDisabled;
+        (isActive || s.lifecycle === 'landed') &&
+        s.baseStatus !== 'emplaced' &&
+        s.control !== 'surrendered' &&
+        s.damage.disabledTurns === 0;
       return {
         id: s.id,
         type: s.type,
@@ -42,16 +43,8 @@ export const buildLegalActionInfo = (
         canBurn: canManeuver && s.fuel > 0,
         canOverload:
           canManeuver && stats.canOverload && !s.overloadUsed && s.fuel >= 2,
-        canAttack:
-          isActive &&
-          isOperational &&
-          !stats.defensiveOnly &&
-          !s.resuppliedThisTurn,
-        canLaunchOrdnance:
-          isActive &&
-          isOperational &&
-          !s.resuppliedThisTurn &&
-          s.cargoUsed < stats.cargo,
+        canAttack: canAttack(s),
+        canLaunchOrdnance: !s.resuppliedThisTurn && canLaunchOrdnance(s),
         cargoUsed: s.cargoUsed,
         cargoCapacity: isUnlimited(stats.cargo) ? -1 : stats.cargo,
         passengersAboard: s.passengersAboard ?? 0,

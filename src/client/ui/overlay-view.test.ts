@@ -44,6 +44,7 @@ const installFixture = () => {
     <button id="replayBarNextBtn"></button>
     <button id="replayBarEndBtn"></button>
     <button id="replayBarSpeedBtn"></button>
+    <button id="replayBarSummaryBtn" hidden>Back to Summary</button>
     <div id="replayBarTurnLabel"></div>
     <div id="replayBarProgress">
       <div id="replayBarProgressFill"></div>
@@ -152,11 +153,12 @@ describe('OverlayView', () => {
       'nextMissionBtn',
     ) as HTMLButtonElement;
     expect(nextMissionBtn.hasAttribute('hidden')).toBe(false);
+    // Rematch stays visible alongside Next: Duel on Training Flight completion
     expect(
       (document.getElementById('rematchBtn') as HTMLButtonElement).hasAttribute(
         'hidden',
       ),
-    ).toBe(true);
+    ).toBe(false);
     await Promise.resolve();
     expect(document.activeElement).toBe(nextMissionBtn);
   });
@@ -290,6 +292,7 @@ describe('OverlayView', () => {
     replayControlsSignal.value = {
       available: true,
       active: true,
+      canReturnToSummary: true,
       loading: false,
       playing: false,
       statusText: 'ABCDE-m1 • Turn 2',
@@ -344,6 +347,11 @@ describe('OverlayView', () => {
     expect(document.body.classList.contains('game-over-shell-active')).toBe(
       false,
     );
+    expect(
+      (
+        document.getElementById('replayBarSummaryBtn') as HTMLButtonElement
+      ).hasAttribute('hidden'),
+    ).toBe(false);
   });
 
   it('shows toast and phase alert with timed cleanup', () => {

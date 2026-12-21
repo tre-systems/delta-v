@@ -7,7 +7,7 @@ import {
   hexVecLength,
   parseHexKey,
 } from '../hex';
-import { findBaseHexes } from '../map-data';
+import { bodyHasGravity, findBaseHexes } from '../map-data';
 import { computeCourse } from '../movement';
 import { deriveCapabilities } from '../scenario-capabilities';
 import type {
@@ -89,6 +89,25 @@ export const findNearestRefuelBase = (
 // closest base that has an actual reachable plan within the fuel the ship
 // already has. Returns null when no candidate is reachable; callers can
 // fall back to `findNearestRefuelBase` to keep moving rather than stall.
+export const compactShipMotionKey = (ship: Ship): string => {
+  let gdq = 0;
+  let gdr = 0;
+  const effects = ship.pendingGravityEffects;
+
+  if (effects) {
+    for (let i = 0; i < effects.length; i++) {
+      const effect = effects[i];
+      if (!effect.ignored) {
+        const dir = HEX_DIRECTIONS[effect.direction];
+        gdq += dir.dq;
+        gdr += dir.dr;
+      }
+    }
+  }
+
+  return `${ship.position.q},${ship.position.r},${ship.velocity.dq},${ship.velocity.dr},${ship.fuel},${ship.lifecycle === 'landed' ? 1 : 0},${gdq},${gdr}`;
+};
+
 export const findReachableRefuelBase = (
   ship: Ship,
   playerBases: HexKey[],
@@ -106,43 +125,101 @@ export const findReachableRefuelBase = (
   ];
   if (candidateBases.length === 0) return null;
 
-  // Sort by hex distance first so we evaluate near-misses cheapest-first,
-  // and so a tie in plan quality favours the geometrically closer base.
-  const ordered = [...candidateBases].sort(
-    (a, b) => hexDistance(ship.position, a) - hexDistance(ship.position, b),
-  );
+  // Deduplicate and sort by hex distance so ties favour geometrically closer bases.
+  const seenBases = new Set<string>();
+  const ordered: Array<{ q: number; r: number; initialDist: number }> = [];
+  for (const base of candidateBases) {
+    const baseKey = `${base.q},${base.r}`;
+    if (seenBases.has(baseKey)) continue;
+    seenBases.add(baseKey);
+    ordered.push({
+      q: base.q,
+      r: base.r,
+      initialDist: hexDistance(ship.position, base),
+    });
+  }
+  ordered.sort((a, b) => a.initialDist - b.initialDist);
 
-  let best: {
-    base: { q: number; r: number };
+  const bestPerBase: Array<{
+    cost: number;
     finalDistance: number;
     fuelSpent: number;
-  } | null = null;
+  } | null> = ordered.map(() => null);
 
-  for (const base of ordered) {
-    const plan = planShortHorizonMovementToHex(
-      ship,
-      base,
-      map,
-      destroyedBases,
-      maxTurns,
-    );
-    if (!plan) continue;
-    if (plan.fuelSpent > ship.fuel) continue;
-    if (
-      best === null ||
-      plan.finalDistance < best.finalDistance ||
-      (plan.finalDistance === best.finalDistance &&
-        plan.fuelSpent < best.fuelSpent)
-    ) {
-      best = {
-        base,
-        finalDistance: plan.finalDistance,
-        fuelSpent: plan.fuelSpent,
-      };
+  // Single multi-target BFS: the reachable course tree depends only on the ship,
+  // not on which base we evaluate, collapsing up to 25 per-base BFS calls into 1.
+  const directions = [null, 0, 1, 2, 3, 4, 5] as const;
+  const queue: Array<{
+    ship: Ship;
+    turns: number;
+    fuelSpent: number;
+  }> = [{ ship, turns: 0, fuelSpent: 0 }];
+  let head = 0;
+  const seen = new Set<string>();
+
+  while (head < queue.length) {
+    const current = queue[head++];
+    if (current.turns >= maxTurns) continue;
+
+    for (const burn of directions) {
+      if (burn !== null && current.ship.fuel <= 0) continue;
+
+      const course = computeCourse(current.ship, burn, map, {
+        destroyedBases,
+      });
+
+      if (course.outcome === 'crash') continue;
+
+      const projectedShip = projectShipAfterCourse(current.ship, course);
+      const turns = current.turns + 1;
+      const fuelSpent = current.fuelSpent + course.fuelSpent;
+      const speed =
+        Math.abs(course.newVelocity.dq) + Math.abs(course.newVelocity.dr);
+
+      if (fuelSpent <= ship.fuel) {
+        for (let i = 0; i < ordered.length; i++) {
+          const base = ordered[i];
+          const finalDistance = hexDistance(course.destination, base);
+          if (finalDistance >= base.initialDist) continue;
+          const cost = finalDistance * 100 + turns * 8 + speed * 4 + fuelSpent;
+          const prev = bestPerBase[i];
+          if (prev === null || cost < prev.cost) {
+            bestPerBase[i] = { cost, finalDistance, fuelSpent };
+          }
+        }
+      }
+
+      if (turns < maxTurns) {
+        const key = compactShipMotionKey(projectedShip);
+        if (!seen.has(key)) {
+          seen.add(key);
+          queue.push({ ship: projectedShip, turns, fuelSpent });
+        }
+      }
     }
   }
 
-  return best ? best.base : null;
+  let bestIdx = -1;
+  let bestFinalDist = Number.POSITIVE_INFINITY;
+  let bestFuelSpent = Number.POSITIVE_INFINITY;
+
+  for (let i = 0; i < ordered.length; i++) {
+    const plan = bestPerBase[i];
+    if (plan === null) continue;
+    if (
+      bestIdx === -1 ||
+      plan.finalDistance < bestFinalDist ||
+      (plan.finalDistance === bestFinalDist && plan.fuelSpent < bestFuelSpent)
+    ) {
+      bestIdx = i;
+      bestFinalDist = plan.finalDistance;
+      bestFuelSpent = plan.fuelSpent;
+    }
+  }
+
+  return bestIdx === -1
+    ? null
+    : { q: ordered[bestIdx].q, r: ordered[bestIdx].r };
 };
 
 export const estimateFuelForTravelDistance = (
@@ -185,13 +262,14 @@ export const planShortHorizonMovementToHex = (
     turns: number;
     fuelSpent: number;
   }> = [{ ship, firstBurn: null, turns: 0, fuelSpent: 0 }];
+  let head = 0;
   const seen = new Set<string>();
   let bestPlan: ShortHorizonMovementPlan | null = null;
   let bestCost = Number.POSITIVE_INFINITY;
 
-  while (queue.length > 0) {
-    const current = queue.shift();
-    if (!current || current.turns >= maxTurns) continue;
+  while (head < queue.length) {
+    const current = queue[head++];
+    if (current.turns >= maxTurns) continue;
 
     for (const burn of directions) {
       if (burn !== null && current.ship.fuel <= 0) continue;
@@ -222,21 +300,17 @@ export const planShortHorizonMovementToHex = (
         };
       }
 
-      const key = JSON.stringify({
-        p: projectedShip.position,
-        v: projectedShip.velocity,
-        f: projectedShip.fuel,
-        turns,
-      });
-
-      if (seen.has(key)) continue;
-      seen.add(key);
-      queue.push({
-        ship: projectedShip,
-        firstBurn,
-        turns,
-        fuelSpent,
-      });
+      if (turns < maxTurns) {
+        const key = compactShipMotionKey(projectedShip);
+        if (seen.has(key)) continue;
+        seen.add(key);
+        queue.push({
+          ship: projectedShip,
+          firstBurn,
+          turns,
+          fuelSpent,
+        });
+      }
     }
   }
 
@@ -310,36 +384,12 @@ const GRAND_TOUR_CHECKPOINT_SET = new Set([
   'Mercury',
   'Venus',
   'Terra',
-  'Luna',
   'Mars',
-  'Jupiter',
-  'Io',
-  'Callisto',
 ]);
 
 const GRAND_TOUR_ROUTE_BY_HOME: Record<string, readonly string[]> = {
-  Luna: [
-    'Mercury',
-    'Sol',
-    'Venus',
-    'Terra',
-    'Mars',
-    'Callisto',
-    'Jupiter',
-    'Io',
-    'Luna',
-  ],
-  Mars: [
-    'Callisto',
-    'Jupiter',
-    'Io',
-    'Terra',
-    'Mercury',
-    'Sol',
-    'Venus',
-    'Luna',
-    'Mars',
-  ],
+  Terra: ['Mercury', 'Sol', 'Venus', 'Mars', 'Terra'],
+  Mars: ['Venus', 'Sol', 'Mercury', 'Terra', 'Mars'],
 };
 
 const resolveGrandTourRoute = (
@@ -591,37 +641,107 @@ export const estimateTurnsToTargetLanding = (
     return null;
   }
 
+  const targetBases = findBaseHexes(map, targetBody);
+  const targetCenter =
+    map.bodies.find((body) => body.name === targetBody)?.center ?? null;
+  const targetHexes =
+    targetBases.length > 0 ? targetBases : targetCenter ? [targetCenter] : [];
+  if (targetHexes.length === 0) {
+    return null;
+  }
+
+  const minDistToTargetHex = (pos: { q: number; r: number }): number => {
+    let best = Number.POSITIVE_INFINITY;
+    for (let i = 0; i < targetHexes.length; i++) {
+      const dist = hexDistance(pos, targetHexes[i]);
+      if (dist < best) best = dist;
+    }
+    return best;
+  };
+
+  const targetHasGravity = bodyHasGravity(targetBody, map);
   const directions = [null, 0, 1, 2, 3, 4, 5] as const;
   const queue: Array<{ ship: Ship; turns: number }> = [{ ship, turns: 0 }];
-  const seen = new Set<string>();
+  let head = 0;
+  const seen = new Set<string>([compactShipMotionKey(ship)]);
 
-  while (queue.length > 0) {
-    const current = queue.shift();
-
-    if (!current) {
-      break;
-    }
-
-    const key = JSON.stringify({
-      position: current.ship.position,
-      velocity: current.ship.velocity,
-      fuel: current.ship.fuel,
-      lifecycle: current.ship.lifecycle,
-      pendingGravityEffects: current.ship.pendingGravityEffects,
-      turns: current.turns,
-    });
-
-    if (seen.has(key)) {
-      continue;
-    }
-    seen.add(key);
+  while (head < queue.length) {
+    const current = queue[head++];
 
     if (current.turns >= maxAdditionalTurns) {
       continue;
     }
 
+    const remainingTurns = maxAdditionalTurns - current.turns;
+    const distToTarget = minDistToTargetHex(current.ship.position);
+    let pendingGravCount = 0;
+    const pendingEffects = current.ship.pendingGravityEffects;
+    if (pendingEffects) {
+      for (let i = 0; i < pendingEffects.length; i++) {
+        if (!pendingEffects[i].ignored) pendingGravCount++;
+      }
+    }
+    const currentSpeed = hexVecLength(current.ship.velocity);
+
+    // Exact reachability pruning:
+    // - On a gravity body, landing requires starting within 2 hexes of a base
+    //   (orbit/braking landing). Thus at remainingTurns === 1, dist > 2 cannot land;
+    //   at remainingTurns === 2, the ship must be able to reach dist <= 2 in 1 move;
+    //   at remainingTurns === 3, bound the 2-move reach including burn + gravity.
+    // - On a gravity-free body (Ceres), normal landing can reach dist <= speed + 1 + grav.
+    if (targetHasGravity) {
+      if (remainingTurns === 1 && distToTarget > 2) {
+        continue;
+      }
+      const maxStep1 = currentSpeed + 1 + pendingGravCount;
+      if (remainingTurns === 2 && distToTarget > maxStep1 + 2) {
+        continue;
+      }
+      if (
+        remainingTurns === 3 &&
+        distToTarget > maxStep1 + (maxStep1 + 3) + 2
+      ) {
+        continue;
+      }
+    } else if (
+      remainingTurns === 1 &&
+      distToTarget > currentSpeed + 1 + pendingGravCount + 1
+    ) {
+      continue;
+    }
+
+    const canAttemptLand =
+      current.ship.lifecycle === 'active' &&
+      current.ship.fuel > 0 &&
+      current.ship.damage.disabledTurns === 0 &&
+      distToTarget <= 2;
+    const nextTurns = current.turns + 1;
+
+    // On a gravity body at remainingTurns === 1, landing requires dist <= 2.
+    // If the ship is already landed it can't hop directly to another base;
+    // otherwise try land=true first (and skip land=false unless stationary on
+    // base or braking on gravity hex, which checkLanding also accepts).
+    if (
+      remainingTurns === 1 &&
+      targetHasGravity &&
+      current.ship.lifecycle === 'landed'
+    ) {
+      continue;
+    }
+
     for (const burn of directions) {
-      for (const land of [false, true]) {
+      if (burn !== null && current.ship.fuel <= 0) {
+        continue;
+      }
+
+      const landOptions =
+        remainingTurns === 1 && targetHasGravity && canAttemptLand
+          ? ([true, false] as const)
+          : canAttemptLand
+            ? ([false, true] as const)
+            : ([false] as const);
+
+      for (const land of landOptions) {
         const nextCourse = computeCourse(current.ship, burn, map, {
           land,
           destroyedBases,
@@ -635,13 +755,20 @@ export const estimateTurnsToTargetLanding = (
           nextCourse.outcome === 'landing' &&
           nextCourse.landedAt === targetBody
         ) {
-          return current.turns + 1;
+          return nextTurns;
         }
 
-        queue.push({
-          ship: projectShipAfterCourse(current.ship, nextCourse),
-          turns: current.turns + 1,
-        });
+        if (nextTurns < maxAdditionalTurns) {
+          const projected = projectShipAfterCourse(current.ship, nextCourse);
+          const key = compactShipMotionKey(projected);
+          if (!seen.has(key)) {
+            seen.add(key);
+            queue.push({
+              ship: projected,
+              turns: nextTurns,
+            });
+          }
+        }
       }
     }
   }

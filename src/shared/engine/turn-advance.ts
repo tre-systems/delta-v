@@ -25,6 +25,7 @@ export const applyTurnAdvanceTransition = (
 
     ship.resuppliedThisTurn = false;
     ship.firedThisPhase = undefined;
+    ship.lastMovementPath = [{ ...ship.position }];
 
     if (ship.damage.disabledTurns > 0) {
       ship.damage.disabledTurns--;
@@ -44,8 +45,11 @@ export const advanceTurn = (
   engineEvents?: EngineEvent[],
 ): void => {
   const nextActivePlayer = state.activePlayer === 0 ? 1 : 0;
+  const startingPlayer = state.startingPlayer ?? 0;
   const nextTurn =
-    nextActivePlayer === 0 ? state.turnNumber + 1 : state.turnNumber;
+    nextActivePlayer === startingPlayer
+      ? state.turnNumber + 1
+      : state.turnNumber;
 
   applyTurnAdvanceTransition(state, {
     turn: nextTurn,
@@ -67,6 +71,7 @@ export const applyTurnAdvanceMutations = (state: GameState): void => {
   applyFleetConversion(state);
   state.combatTargetedThisPhase = undefined;
   state.combatAttackGroupsThisPhase = undefined;
+  state.combatCounterattackedThisPhase = undefined;
 };
 
 const getNextShipId = (state: GameState) => {

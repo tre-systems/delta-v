@@ -17,7 +17,6 @@
 // minting tokens is cheap but unbounded issuance would let a noisy IP
 // pollute analytics with throwaway agent identities.
 
-import { isOfficialQuickMatchBotPlayerKey } from '../../shared/player';
 import type { Env } from '../env';
 import { jsonError } from '../json-errors';
 import {
@@ -109,7 +108,7 @@ export const handleAgentTokenIssue = async (
     return jsonError(
       400,
       'invalid_player_key',
-      'playerKey must match /^agent_[A-Za-z0-9_-]+$/ and be 8-64 chars.',
+      'playerKey must match /^agent_[A-Za-z0-9_-]+$/, be 8-64 chars, and not use a reserved prefix.',
     );
   }
 
@@ -165,9 +164,7 @@ export const handleAgentTokenIssue = async (
       username: checkedUsername.normalised,
       isAgent: true,
       now: Date.now(),
-      identityKind: isOfficialQuickMatchBotPlayerKey(body.playerKey)
-        ? 'official_bot'
-        : 'agent',
+      identityKind: 'agent',
     });
     if (!outcome.ok) {
       if (credential.created) {

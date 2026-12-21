@@ -76,6 +76,12 @@ describe('input interaction helpers', () => {
     expect(getPinchDistance({ x: 0, y: 0 }, { x: 3, y: 4 })).toBe(5);
     expect(getWheelZoomFactor(120, false)).toBeCloseTo(0.88);
     expect(getWheelZoomFactor(10, true)).toBeCloseTo(0.9);
+    // Firefox line-mode (deltaMode=1) and page-mode (deltaMode=2) scaling
+    expect(getWheelZoomFactor(3, false, 1)).toBeCloseTo(0.904);
+    expect(getWheelZoomFactor(1, false, 2)).toBeCloseTo(0.6);
+    // Extreme wheel spikes stay clamped strictly positive
+    expect(getWheelZoomFactor(5000, false, 0)).toBe(0.25);
+    expect(getWheelZoomFactor(-5000, false, 0)).toBe(4);
 
     interactions.beginPinch(100);
     expect(interactions.updatePinch(125)).toBeCloseTo(1.25);

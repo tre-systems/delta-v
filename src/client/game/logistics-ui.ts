@@ -172,6 +172,7 @@ const buildAmountRow = (
     class: 'btn-transfer-adj',
     text: '−',
   }) as HTMLButtonElement;
+  minusBtn.setAttribute('aria-label', `Decrease ${label} transfer`);
   listen(minusBtn, 'click', () => {
     const current = amountSignal.peek();
     const newAmt = Math.max(0, current - 1);
@@ -194,6 +195,7 @@ const buildAmountRow = (
     class: 'btn-transfer-adj',
     text: '+',
   }) as HTMLButtonElement;
+  plusBtn.setAttribute('aria-label', `Increase ${label} transfer`);
   listen(plusBtn, 'click', () => {
     const current = amountSignal.peek();
     const newAmt = Math.min(max, current + 1);
@@ -209,6 +211,7 @@ const buildAmountRow = (
     class: 'btn-transfer-max',
     text: 'MAX',
   }) as HTMLButtonElement;
+  maxBtn.setAttribute('aria-label', `Set maximum ${label} transfer`);
   listen(maxBtn, 'click', () => {
     const current = amountSignal.peek();
 

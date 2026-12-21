@@ -32,13 +32,20 @@ const renderRow = (entry: LeaderboardRow, rank: number): HTMLElement => {
   };
 
   if (entry.isOfficialBot) {
-    appendBadge(
-      'official-bot-badge',
-      'Platform-operated Official Bot',
-      'Official Bot',
-    );
-  }
-  if (entry.isAgent) {
+    if (entry.username !== 'Official Bot') {
+      appendBadge(
+        'official-bot-badge',
+        'Platform-operated Official Bot',
+        'Official Bot',
+      );
+    } else {
+      appendBadge(
+        'official-bot-badge',
+        'Platform-operated Official Bot',
+        'House Bot',
+      );
+    }
+  } else if (entry.isAgent) {
     appendBadge('agent-badge', 'Agent player', 'Agent');
   }
   if (entry.provisional) {

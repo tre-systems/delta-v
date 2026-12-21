@@ -1,10 +1,28 @@
 import { CODE_LENGTH } from '../../shared/constants';
-import { LOBBY_SCENARIO_DISPLAY_ORDER, SCENARIOS } from '../../shared/map-data';
+import {
+  isValidScenario,
+  LOBBY_SCENARIO_DISPLAY_ORDER,
+  SCENARIOS,
+} from '../../shared/map-data';
 import {
   buildDefaultUsername,
   type PublicPlayerProfile,
 } from '../../shared/player';
-import { byId, cls, hide, listen, setTrustedHTML, show, text } from '../dom';
+import type { PlayerId } from '../../shared/types/domain';
+import {
+  byId,
+  cls,
+  el,
+  hide,
+  listen,
+  setTrustedHTML,
+  show,
+  text,
+} from '../dom';
+import {
+  hasCompletedMatch,
+  loadStoredLocalGameSession,
+} from '../game/local-session-store';
 import {
   type ClaimNameResult,
   fetchPlayerRank,
@@ -92,8 +110,20 @@ export interface LobbyViewDeps {
   onlineSignal?: { readonly value: boolean };
 }
 
+const ASYMMETRIC_SCENARIO_SIDES: Partial<
+  Record<string, readonly [string, string]>
+> = {
+  blockade: ['Packet', 'Corvette'],
+  escape: ['Pilgrims', 'Enforcers'],
+  convoy: ['Convoy', 'Pirates'],
+  fleetAction: ['Mars (600 MC)', 'Venus (400 MC)'],
+  interplanetaryWar: ['Terra', 'Mars'],
+};
+
 export interface LobbyView {
   onMenuShown: () => void;
+  refreshMenuState: () => void;
+  getAIDifficulty: () => AIDifficulty;
   setMenuLoading: (loading: boolean, kind?: 'create' | 'quickMatch') => void;
   setWaitingState: (state: WaitingScreenState | null) => void;
   selectCodeInput: () => void;
@@ -173,6 +203,28 @@ export const createLobbyView = (deps: LobbyViewDeps): LobbyView => {
   );
   const backBtn = byId('backBtn');
   const scenarioListEl = byId('scenarioList');
+  const scenarioAiControlsEl = document.getElementById(
+    'scenarioAiControls',
+  ) as HTMLElement | null;
+  const resumeMatchBannerEl = document.getElementById(
+    'resumeMatchBanner',
+  ) as HTMLElement | null;
+  const resumeMatchMetaEl = document.getElementById(
+    'resumeMatchMeta',
+  ) as HTMLElement | null;
+  const resumeMatchBtn = document.getElementById(
+    'resumeMatchBtn',
+  ) as HTMLButtonElement | null;
+  const dismissResumeBtn = document.getElementById(
+    'dismissResumeBtn',
+  ) as HTMLButtonElement | null;
+  const trainingHighlightEl = document.getElementById(
+    'trainingHighlight',
+  ) as HTMLElement | null;
+  const trainingFlightMenuBtn = document.getElementById(
+    'trainingFlightMenuBtn',
+  ) as HTMLButtonElement | null;
+  const selectedSideByScenario = new Map<string, 'random' | PlayerId>();
   const difficultyButtons = Array.from(
     document.querySelectorAll<HTMLElement>('.btn-difficulty'),
   );
@@ -243,8 +295,11 @@ export const createLobbyView = (deps: LobbyViewDeps): LobbyView => {
     ls?.setItem('aiDifficulty', diff);
   };
 
-  const focusDifficultyButton = (index: number): void => {
-    const target = difficultyButtons[index];
+  const focusDifficultyButtonInGroup = (
+    groupButtons: HTMLElement[],
+    index: number,
+  ): void => {
+    const target = groupButtons[index];
     if (!target) return;
 
     const diff = target.dataset.difficulty as AIDifficulty | undefined;
@@ -252,6 +307,44 @@ export const createLobbyView = (deps: LobbyViewDeps): LobbyView => {
 
     selectDifficulty(diff);
     target.focus();
+  };
+
+  const refreshMenuState = (): void => {
+    const saved = ls ? loadStoredLocalGameSession(ls) : null;
+    if (resumeMatchBannerEl) {
+      if (saved) {
+        const scenarioName = isValidScenario(saved.scenario)
+          ? SCENARIOS[saved.scenario].name
+          : saved.scenario;
+        const turnNumber = saved.gameState.turnNumber;
+        const diffLabel =
+          saved.aiDifficulty.charAt(0).toUpperCase() +
+          saved.aiDifficulty.slice(1);
+        const modeLabel =
+          saved.onboardingEntry === 'training'
+            ? 'Training Flight'
+            : `${scenarioName} · ${diffLabel} AI`;
+        if (resumeMatchMetaEl) {
+          text(resumeMatchMetaEl, `${modeLabel} · Turn ${turnNumber}`);
+        }
+        resumeMatchBannerEl.removeAttribute('hidden');
+        resumeMatchBannerEl.style.display = 'flex';
+      } else {
+        resumeMatchBannerEl.setAttribute('hidden', '');
+        resumeMatchBannerEl.style.display = 'none';
+      }
+    }
+
+    const firstTimePlayer = ls ? !hasCompletedMatch(ls) : true;
+    if (trainingHighlightEl) {
+      if (firstTimePlayer) {
+        trainingHighlightEl.removeAttribute('hidden');
+        trainingHighlightEl.style.display = 'flex';
+      } else {
+        trainingHighlightEl.setAttribute('hidden', '');
+        trainingHighlightEl.style.display = 'none';
+      }
+    }
   };
 
   const submitJoin = (rawValue: string): void => {
@@ -334,6 +427,59 @@ export const createLobbyView = (deps: LobbyViewDeps): LobbyView => {
       return btn;
     };
 
+    const createScenarioCardItem = (
+      key: (typeof LOBBY_SCENARIO_DISPLAY_ORDER)[number],
+    ): HTMLElement => {
+      const btn = createScenarioButton(key);
+      const sides = ASYMMETRIC_SCENARIO_SIDES[key];
+      if (!sides) {
+        return btn;
+      }
+
+      const wrapper = el('div', { class: 'scenario-card-item' });
+      wrapper.appendChild(btn);
+
+      const def = SCENARIOS[key];
+      const picker = el('div', { class: 'scenario-side-picker' });
+      picker.dataset.aiOnly = 'true';
+      picker.dataset.sideScenario = key;
+      picker.setAttribute('role', 'radiogroup');
+      picker.setAttribute('aria-label', `Choose side for ${def.name}`);
+      picker.hidden = true;
+
+      const label = el('span', {
+        class: 'scenario-side-label',
+        text: 'Play as',
+      });
+      picker.appendChild(label);
+
+      const options: Array<{ value: 'random' | '0' | '1'; label: string }> = [
+        { value: 'random', label: 'Random' },
+        { value: '0', label: sides[0] },
+        { value: '1', label: sides[1] },
+      ];
+
+      for (const option of options) {
+        const sideBtn = el('button', {
+          class: option.value === 'random' ? 'btn-side active' : 'btn-side',
+          text: option.label,
+        });
+        sideBtn.setAttribute('type', 'button');
+        sideBtn.dataset.side = option.value;
+        sideBtn.dataset.sideScenario = key;
+        sideBtn.setAttribute('role', 'radio');
+        sideBtn.setAttribute(
+          'aria-checked',
+          option.value === 'random' ? 'true' : 'false',
+        );
+        sideBtn.tabIndex = option.value === 'random' ? 0 : -1;
+        picker.appendChild(sideBtn);
+      }
+
+      wrapper.appendChild(picker);
+      return wrapper;
+    };
+
     const trainingSection = document.createElement('section');
     trainingSection.className = 'scenario-training';
     trainingSection.dataset.trainingOnly = 'true';
@@ -384,7 +530,7 @@ export const createLobbyView = (deps: LobbyViewDeps): LobbyView => {
       cards.className = 'scenario-group-cards';
       for (const key of keys) {
         groupedKeys.add(key);
-        cards.appendChild(createScenarioButton(key));
+        cards.appendChild(createScenarioCardItem(key));
       }
       section.appendChild(cards);
       scenarioListEl.appendChild(section);
@@ -394,13 +540,14 @@ export const createLobbyView = (deps: LobbyViewDeps): LobbyView => {
     // stage is assigned.
     for (const key of LOBBY_SCENARIO_DISPLAY_ORDER) {
       if (!groupedKeys.has(key)) {
-        scenarioListEl.appendChild(createScenarioButton(key));
+        scenarioListEl.appendChild(createScenarioCardItem(key));
       }
     }
   };
 
   const onMenuShown = (): void => {
     pendingAIGameSignal.value = false;
+    refreshMenuState();
   };
 
   const hasClaimedCallsign = (): boolean => {
@@ -479,10 +626,47 @@ export const createLobbyView = (deps: LobbyViewDeps): LobbyView => {
   };
 
   bindScenarioList();
+  refreshMenuState();
   playerNameInput.value = deps.getPlayerName();
 
   withScope(scope, () => {
+    const selectScenarioSide = (
+      scenarioKey: string,
+      rawSide: string | undefined,
+      group: Element | null,
+    ): void => {
+      const value: 'random' | PlayerId =
+        rawSide === '0' ? 0 : rawSide === '1' ? 1 : 'random';
+      selectedSideByScenario.set(scenarioKey, value);
+      if (!group) return;
+      const buttons = Array.from(
+        group.querySelectorAll<HTMLElement>('.btn-side'),
+      );
+      for (const sideBtn of buttons) {
+        const isActive = sideBtn.dataset.side === String(value);
+        cls(sideBtn, 'active', isActive);
+        sideBtn.setAttribute('aria-checked', isActive ? 'true' : 'false');
+        sideBtn.tabIndex = isActive ? 0 : -1;
+      }
+    };
+
     listen(scenarioListEl, 'click', (event) => {
+      const sideButton = (event.target as HTMLElement).closest<HTMLElement>(
+        '.btn-side',
+      );
+      if (sideButton) {
+        event.stopPropagation();
+        const sideScenario = sideButton.dataset.sideScenario;
+        if (sideScenario) {
+          selectScenarioSide(
+            sideScenario,
+            sideButton.dataset.side,
+            sideButton.closest('.scenario-side-picker'),
+          );
+        }
+        return;
+      }
+
       const button = (event.target as HTMLElement).closest<HTMLElement>(
         '.btn-scenario',
       );
@@ -506,10 +690,14 @@ export const createLobbyView = (deps: LobbyViewDeps): LobbyView => {
 
       if (pendingAIGameSignal.peek()) {
         pendingAIGameSignal.value = false;
+        const chosenSide = selectedSideByScenario.get(scenario);
         deps.emit({
           type: 'startSinglePlayer',
           scenario,
           difficulty: aiDifficultySignal.peek(),
+          ...(chosenSide === 0 || chosenSide === 1
+            ? { playerSide: chosenSide }
+            : {}),
         });
         return;
       }
@@ -519,6 +707,64 @@ export const createLobbyView = (deps: LobbyViewDeps): LobbyView => {
         scenario,
       });
     });
+
+    listen(scenarioListEl, 'keydown', (event) => {
+      const keyEvent = event as KeyboardEvent;
+      const sideButton = (event.target as HTMLElement).closest<HTMLElement>(
+        '.btn-side',
+      );
+      if (!sideButton) return;
+      const picker = sideButton.closest('.scenario-side-picker');
+      const scenarioKey = sideButton.dataset.sideScenario;
+      if (!picker || !scenarioKey) return;
+      const buttons = Array.from(
+        picker.querySelectorAll<HTMLElement>('.btn-side'),
+      );
+      const currentIndex = buttons.indexOf(sideButton);
+      if (currentIndex < 0) return;
+
+      let nextIndex = -1;
+      if (keyEvent.key === 'ArrowRight' || keyEvent.key === 'ArrowDown') {
+        nextIndex = (currentIndex + 1) % buttons.length;
+      } else if (keyEvent.key === 'ArrowLeft' || keyEvent.key === 'ArrowUp') {
+        nextIndex = (currentIndex - 1 + buttons.length) % buttons.length;
+      } else if (keyEvent.key === 'Home') {
+        nextIndex = 0;
+      } else if (keyEvent.key === 'End') {
+        nextIndex = buttons.length - 1;
+      }
+
+      if (nextIndex >= 0) {
+        keyEvent.preventDefault();
+        const target = buttons[nextIndex];
+        selectScenarioSide(scenarioKey, target.dataset.side, picker);
+        target.focus();
+      }
+    });
+
+    if (resumeMatchBtn) {
+      listen(resumeMatchBtn, 'click', () => {
+        deps.emit({ type: 'resumeLocalGame' });
+      });
+    }
+
+    if (dismissResumeBtn) {
+      listen(dismissResumeBtn, 'click', () => {
+        deps.emit({ type: 'discardLocalGame' });
+      });
+    }
+
+    if (trainingFlightMenuBtn) {
+      listen(trainingFlightMenuBtn, 'click', () => {
+        pendingAIGameSignal.value = false;
+        deps.emit({
+          type: 'startSinglePlayer',
+          scenario: 'biplanetary',
+          difficulty: 'easy',
+          training: true,
+        });
+      });
+    }
 
     listen(menuHowToPlayBtn, 'click', () => {
       deps.toggleHelpOverlay();
@@ -562,34 +808,43 @@ export const createLobbyView = (deps: LobbyViewDeps): LobbyView => {
       });
       listen(btn, 'keydown', (event) => {
         const keyEvent = event as KeyboardEvent;
-        const currentIndex = difficultyButtons.indexOf(btn);
+        const groupRoot = btn.closest('[role="radiogroup"]');
+        const groupButtons = groupRoot
+          ? Array.from(
+              groupRoot.querySelectorAll<HTMLElement>('.btn-difficulty'),
+            )
+          : difficultyButtons;
+        const currentIndex = groupButtons.indexOf(btn);
 
         if (currentIndex < 0) return;
 
         if (keyEvent.key === 'ArrowRight' || keyEvent.key === 'ArrowDown') {
           keyEvent.preventDefault();
-          focusDifficultyButton((currentIndex + 1) % difficultyButtons.length);
+          focusDifficultyButtonInGroup(
+            groupButtons,
+            (currentIndex + 1) % groupButtons.length,
+          );
           return;
         }
 
         if (keyEvent.key === 'ArrowLeft' || keyEvent.key === 'ArrowUp') {
           keyEvent.preventDefault();
-          focusDifficultyButton(
-            (currentIndex - 1 + difficultyButtons.length) %
-              difficultyButtons.length,
+          focusDifficultyButtonInGroup(
+            groupButtons,
+            (currentIndex - 1 + groupButtons.length) % groupButtons.length,
           );
           return;
         }
 
         if (keyEvent.key === 'Home') {
           keyEvent.preventDefault();
-          focusDifficultyButton(0);
+          focusDifficultyButtonInGroup(groupButtons, 0);
           return;
         }
 
         if (keyEvent.key === 'End') {
           keyEvent.preventDefault();
-          focusDifficultyButton(difficultyButtons.length - 1);
+          focusDifficultyButtonInGroup(groupButtons, groupButtons.length - 1);
         }
       });
     }
@@ -1069,11 +1324,22 @@ export const createLobbyView = (deps: LobbyViewDeps): LobbyView => {
     });
 
     effect(() => {
+      const isAI = pendingAIGameSignal.value;
       const trainingSection = scenarioListEl.querySelector<HTMLElement>(
         '[data-training-only="true"]',
       );
       if (trainingSection) {
-        trainingSection.hidden = !pendingAIGameSignal.value;
+        trainingSection.hidden = !isAI;
+      }
+      if (scenarioAiControlsEl) {
+        scenarioAiControlsEl.hidden = !isAI;
+        scenarioAiControlsEl.style.display = isAI ? 'flex' : 'none';
+      }
+      const aiOnlyControls = Array.from(
+        scenarioListEl.querySelectorAll<HTMLElement>('[data-ai-only="true"]'),
+      );
+      for (const control of aiOnlyControls) {
+        control.hidden = !isAI;
       }
     });
 
@@ -1199,6 +1465,8 @@ export const createLobbyView = (deps: LobbyViewDeps): LobbyView => {
 
   return {
     onMenuShown,
+    refreshMenuState,
+    getAIDifficulty: () => aiDifficultySignal.peek(),
     setMenuLoading,
     setWaitingState,
     selectCodeInput,

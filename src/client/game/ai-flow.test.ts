@@ -296,4 +296,52 @@ describe('game-client-ai-flow', () => {
       errorPrefix: 'AI skip logistics error:',
     });
   });
+
+  it('uses Math.random by default instead of a constant 0.5 RNG while still supporting rng injection', () => {
+    const map = buildSolarSystemMap();
+    const randomSpy = vi.spyOn(Math, 'random').mockReturnValue(0.12);
+    const seenValues: number[] = [];
+
+    try {
+      deriveAIActionPlan(
+        createState({ phase: 'astrogation' }),
+        0,
+        map,
+        'easy',
+        {
+          astrogation: (_state, _player, _map, _diff, rng) => {
+            seenValues.push(rng());
+            return [];
+          },
+          ordnance: vi.fn(() => []),
+          logistics: vi.fn(() => []),
+          combat: vi.fn(() => []),
+        },
+      );
+
+      expect(randomSpy).toHaveBeenCalledOnce();
+      expect(seenValues).toEqual([0.12]);
+    } finally {
+      randomSpy.mockRestore();
+    }
+
+    const customValues: number[] = [];
+    deriveAIActionPlan(
+      createState({ phase: 'astrogation' }),
+      0,
+      map,
+      'easy',
+      {
+        astrogation: (_state, _player, _map, _diff, rng) => {
+          customValues.push(rng());
+          return [];
+        },
+        ordnance: vi.fn(() => []),
+        logistics: vi.fn(() => []),
+        combat: vi.fn(() => []),
+      },
+      () => 0.88,
+    );
+    expect(customValues).toEqual([0.88]);
+  });
 });

@@ -3,7 +3,7 @@
 // independently — the combiner adds them.
 
 import { must } from '../assert';
-import { getCombatStrength } from '../combat';
+import { canAttack, getCombatStrength } from '../combat';
 import { hexAdd, hexDistance, hexVecLength } from '../hex';
 import { applyPendingGravityEffects } from '../movement';
 import type { CourseResult, Ship, SolarSystemMap } from '../types';
@@ -11,6 +11,11 @@ import { minBy } from '../util';
 import type { AIDifficultyConfig } from './config';
 
 const ESCAPE_MARGIN = 4;
+
+// Distinct West / Center-West / East lateral corridors for multi-ship northern
+// escape (avoids stacking all 3 Pilgrim transports on one hex and routes cleanly
+// around Jupiter's gravity well centered at q = -1, r = -18).
+const ESCAPE_NORTH_LANE_Q: readonly number[] = [-9, -5, 5];
 
 const getEscapeDistance = (
   pos: { q: number; r: number },
@@ -31,13 +36,16 @@ const getEscapeDistance = (
 
 // --- Individual scoring strategies ---
 
-// Push escape ships toward the scenario's actual escape edge.
+// Push escape ships toward the scenario's actual escape edge, routing around
+// large gravity wells (Jupiter/Sol) and fanning out across 3 lateral lanes.
 export const scoreEscape = (
   ship: Ship,
   course: CourseResult,
   cfg: AIDifficultyConfig,
   map?: SolarSystemMap,
   escapeEdge: 'any' | 'north' = 'any',
+  shipIndex = 0,
+  enemyShips: readonly Ship[] = [],
 ): number => {
   const mult = cfg.multiplier;
   let score = 0;
@@ -67,6 +75,50 @@ export const scoreEscape = (
     if (escapeEdge === 'north' && course.newVelocity.dr > 0) {
       score -= course.newVelocity.dr * cfg.escapeSpeedWeight * mult * 4;
     }
+
+    // Explicit large-body (Jupiter / Sol) gravity-well avoidance so escaping
+    // ships curve around Jupiter instead of plunging into its gravity rings.
+    if (course.outcome !== 'crash') {
+      const nextPos = applyPendingGravityEffects(
+        hexAdd(course.destination, course.newVelocity),
+        course.enteredGravityEffects,
+      );
+      for (const body of map.bodies) {
+        if (body.surfaceRadius < 2) continue;
+        const safeRing = body.surfaceRadius + 2;
+        const destDist = hexDistance(course.destination, body.center);
+        const nextDist = hexDistance(nextPos, body.center);
+        if (destDist <= safeRing) {
+          score -= (safeRing + 1 - destDist) * 140 * mult;
+        }
+        if (nextDist <= safeRing) {
+          score -= (safeRing + 1 - nextDist) * 180 * mult;
+        }
+      }
+    }
+
+    // Deterministic West / Center / East lane bias while south of Jupiter so
+    // the 3 Pilgrim transports fan out instead of stacking on one hex.
+    if (escapeEdge === 'north' && ship.position.r > -20) {
+      const targetLaneQ =
+        ESCAPE_NORTH_LANE_Q[shipIndex % ESCAPE_NORTH_LANE_Q.length];
+      const currentLaneDist = Math.abs(ship.position.q - targetLaneQ);
+      const nextLaneDist = Math.abs(course.destination.q - targetLaneQ);
+      const driftLaneDist = Math.abs(
+        course.destination.q + course.newVelocity.dq - targetLaneQ,
+      );
+      score += (currentLaneDist - nextLaneDist) * 26 * mult;
+      score += (nextLaneDist - driftLaneDist) * 14 * mult;
+    }
+
+    // Avoid flying right onto armed Enforcers when a safer escape burn exists.
+    for (const enemy of enemyShips) {
+      if (!canAttack(enemy)) continue;
+      const dist = hexDistance(course.destination, enemy.position);
+      if (dist <= 2) {
+        score -= (3 - dist) * 35 * mult;
+      }
+    }
   } else {
     const distFromCenter = hexDistance(course.destination, { q: 0, r: 0 });
     score += distFromCenter * cfg.escapeDistWeight * mult;
@@ -93,6 +145,7 @@ export const scoreNavigation = (
   targetBody: string,
   cfg: AIDifficultyConfig,
   isRace = false,
+  needsLanding = true,
 ): number => {
   const mult = cfg.multiplier;
   let score = 0;
@@ -152,12 +205,14 @@ export const scoreNavigation = (
     (currentProjectedDist - nextTurnDist) * cfg.navFinalApproachWeight * mult;
 
   if (
+    needsLanding &&
     targetBody &&
     nextTurnDist <= cfg.navImminentLandingRange &&
     hexVecLength(course.newVelocity) <= 1
   ) {
     score += cfg.navImminentLandingBonus * mult;
   } else if (
+    needsLanding &&
     currentProjectedDist <= cfg.navImminentLandingRange &&
     nextTurnDist > cfg.navImminentLandingRange
   ) {
@@ -188,13 +243,13 @@ export const scoreNavigation = (
     }
   }
 
-  // Penalty for overshooting (velocity too high
-  // near target)
+  // Penalty for overshooting (velocity too high near target)
   if (newDist < cfg.navOvershootRange) {
     const speed = hexVecLength(course.newVelocity);
+    const maxSafeSpeed = needsLanding ? newDist + 1 : newDist + 2;
 
-    if (speed > newDist + 1) {
-      score -= (speed - newDist) * cfg.navOvershootPenalty * mult;
+    if (speed > maxSafeSpeed) {
+      score -= (speed - maxSafeSpeed + 1) * cfg.navOvershootPenalty * mult;
     }
   }
   return score;
@@ -206,6 +261,7 @@ export const scoreRaceDanger = (
   map: SolarSystemMap,
   targetHex: { q: number; r: number } | null,
   cfg: AIDifficultyConfig,
+  needsLanding = true,
 ): number => {
   if (course.outcome === 'landing') return 0;
   let score = 0;
@@ -224,21 +280,25 @@ export const scoreRaceDanger = (
     }
   }
 
-  // Must be nearly stopped to land
+  // Must be nearly stopped to land; flyby checkpoints still cap approach speed
+  // to <= 2 so ships don't sling into a planet or off the map.
   if (targetHex) {
     const newDist = hexDistance(course.destination, targetHex);
     const nextTurnDist = hexDistance(
       hexAdd(course.destination, course.newVelocity),
       targetHex,
     );
+    const approachCap = needsLanding ? 1 : 2;
 
-    if (newDist < 3 && speed > 1) {
+    if (newDist < 3 && speed > approachCap) {
       score -= speed * cfg.navBrakingPenalty;
     }
 
-    if (nextTurnDist < 5 && speed > 1) {
+    if (nextTurnDist < 5 && speed > approachCap) {
       score -=
-        (5 - nextTurnDist) * Math.max(0, speed - 1) * cfg.navBrakingPenalty;
+        (5 - nextTurnDist) *
+        Math.max(0, speed - approachCap) *
+        cfg.navBrakingPenalty;
     }
   }
   return score;
@@ -313,6 +373,7 @@ export const scoreCombatPositioning = (
   cfg: AIDifficultyConfig,
   enemyHasPassengerObjective = false,
   enemyHasTargetObjective = false,
+  hiddenIdentityInspection = false,
 ): number => {
   if (enemyShips.length === 0) return 0;
   const mult = cfg.multiplier;
@@ -322,14 +383,32 @@ export const scoreCombatPositioning = (
   const intercepting =
     (enemyEscaping || enemyHasPassengerObjective || enemyHasTargetObjective) &&
     noPrimaryObjective;
+
+  // In hidden-identity escape scenarios, Enforcers ignore revealed decoys and
+  // concentrate on revealed fugitives (or unrevealed transports).
+  const relevantEnemies =
+    hiddenIdentityInspection && intercepting
+      ? (() => {
+          const revealedFugitives = enemyShips.filter(
+            (e) => e.identity?.revealed && e.identity.hasFugitives,
+          );
+          if (revealedFugitives.length > 0) return revealedFugitives;
+          const unrevealed = enemyShips.filter((e) => !e.identity?.revealed);
+          return unrevealed.length > 0 ? unrevealed : enemyShips;
+        })()
+      : enemyShips;
+
   // Distribute ships across targets to avoid
   // all chasing the same one (config-driven)
-  const assignedTarget =
-    intercepting && cfg.distributeInterceptTargets && enemyShips.length > 1
-      ? enemyShips[shipIndex % enemyShips.length]
-      : null;
+  const shouldDistribute =
+    intercepting &&
+    relevantEnemies.length > 1 &&
+    (cfg.distributeInterceptTargets || hiddenIdentityInspection);
+  const assignedTarget = shouldDistribute
+    ? relevantEnemies[shipIndex % relevantEnemies.length]
+    : null;
 
-  for (const enemy of enemyShips) {
+  for (const enemy of relevantEnemies) {
     const dist = hexDistance(course.destination, enemy.position);
     const enemyStr = getCombatStrength([enemy]);
 
@@ -358,6 +437,27 @@ export const scoreCombatPositioning = (
           },
         );
         score -= velMatchDist * cfg.interceptVelocityPenalty * mult;
+
+        // Enforcer inspection & capture: matching both position and velocity
+        // reveals unrevealed transports and captures disabled fugitives!
+        if (hiddenIdentityInspection) {
+          const wantsCapture =
+            enemy.damage.disabledTurns > 0 &&
+            (!enemy.identity?.revealed || enemy.identity.hasFugitives);
+          const wantsInspection =
+            enemy.identity != null && !enemy.identity.revealed;
+          if (wantsCapture || wantsInspection) {
+            const matchPosDist = Math.min(
+              dist,
+              hexDistance(course.destination, predicted),
+            );
+            if (matchPosDist === 0 && velMatchDist === 0) {
+              score += (wantsCapture ? 180 : 90) * mult;
+            } else if (wantsCapture && matchPosDist <= 1 && velMatchDist <= 1) {
+              score += 70 * mult;
+            }
+          }
+        }
 
         if (enemyHasPassengerObjective) {
           const speed = hexVecLength(course.newVelocity);
@@ -510,9 +610,11 @@ export interface ScoreCourseParams {
   cfg: AIDifficultyConfig;
   map?: SolarSystemMap;
   isRace?: boolean;
+  needsLanding?: boolean;
   enemyEscaping?: boolean;
   enemyHasPassengerObjective?: boolean;
   enemyHasTargetObjective?: boolean;
+  hiddenIdentityInspection?: boolean;
   shipIndex?: number;
 }
 
@@ -530,7 +632,9 @@ export const scoreCourse = (p: ScoreCourseParams): number => {
     cfg,
     map,
     isRace,
+    needsLanding = true,
     enemyEscaping,
+    hiddenIdentityInspection,
     shipIndex,
   } = p;
   const noPrimaryObjective = !escapeWins && !targetHex;
@@ -538,7 +642,15 @@ export const scoreCourse = (p: ScoreCourseParams): number => {
 
   // Primary strategy
   if (escapeWins) {
-    score += scoreEscape(ship, course, cfg, map, escapeEdge);
+    score += scoreEscape(
+      ship,
+      course,
+      cfg,
+      map,
+      escapeEdge,
+      shipIndex ?? 0,
+      enemyShips,
+    );
   } else if (targetHex) {
     score += scoreNavigation(
       ship,
@@ -547,63 +659,126 @@ export const scoreCourse = (p: ScoreCourseParams): number => {
       targetBody,
       cfg,
       !!isRace,
+      needsLanding,
     );
   }
 
   // Race danger
   if (isRace && map) {
-    score += scoreRaceDanger(course, map, targetHex, cfg);
+    score += scoreRaceDanger(course, map, targetHex, cfg, needsLanding);
   }
 
   // Map boundary avoidance — heavily penalize courses near the edge.
   // Ships that end their turn off the map are destroyed per the rules,
-  // so the AI must steer well clear.
+  // so non-escaping ships must begin braking at stopping distance.
   if (map && course.outcome !== 'crash') {
     const { minQ, maxQ, minR, maxR } = map.bounds;
     const d = course.destination;
     const edgeDist = Math.min(d.q - minQ, maxQ - d.q, d.r - minR, maxR - d.r);
-    if (edgeDist < cfg.boundaryAvoidanceThreshold) {
-      // Exponential penalty: mild at threshold-1 hexes, catastrophic at 0
-      const severity = cfg.boundaryAvoidanceThreshold - edgeDist;
-      score -=
-        severity *
-        severity *
-        cfg.boundaryAvoidanceSeverityMultiplier *
-        cfg.multiplier;
-    }
-    // Extra penalty if velocity is pointing toward the nearest edge
-    const v = course.newVelocity;
-    const speed = hexVecLength(v);
-    if (speed > 0 && edgeDist < cfg.boundaryVelocityThreshold) {
-      const nextQ = d.q + v.dq;
-      const nextR = d.r + v.dr;
-      const nextEdgeDist = Math.min(
-        nextQ - minQ,
-        maxQ - nextQ,
-        nextR - minR,
-        maxR - nextR,
-      );
-      if (nextEdgeDist < edgeDist) {
+    if (!escapeWins) {
+      if (edgeDist < 0) {
+        score -= (1 - edgeDist) * 2_000 * cfg.multiplier;
+      }
+      if (edgeDist < cfg.boundaryAvoidanceThreshold) {
+        // Exponential penalty: mild at threshold-1 hexes, catastrophic at 0
+        const severity = cfg.boundaryAvoidanceThreshold - edgeDist;
         score -=
-          (edgeDist - nextEdgeDist) *
-          cfg.boundaryVelocityPenalty *
+          severity *
+          severity *
+          cfg.boundaryAvoidanceSeverityMultiplier *
           cfg.multiplier;
       }
+      const v = course.newVelocity;
+      const speed = hexVecLength(v);
+      if (speed > 0) {
+        const nextQ = d.q + v.dq;
+        const nextR = d.r + v.dr;
+        const nextEdgeDist = Math.min(
+          nextQ - minQ,
+          maxQ - nextQ,
+          nextR - minR,
+          maxR - nextR,
+        );
+        if (
+          edgeDist < cfg.boundaryVelocityThreshold &&
+          nextEdgeDist < edgeDist
+        ) {
+          score -=
+            (edgeDist - nextEdgeDist) *
+            cfg.boundaryVelocityPenalty *
+            cfg.multiplier;
+        }
 
-      if (
-        !escapeWins &&
-        isRace &&
-        nextEdgeDist < cfg.boundaryAvoidanceThreshold
-      ) {
-        const projectedSeverity =
-          cfg.boundaryAvoidanceThreshold - nextEdgeDist + 1;
-        score -=
-          projectedSeverity *
-          projectedSeverity *
-          cfg.boundaryAvoidanceSeverityMultiplier *
-          cfg.multiplier *
-          2;
+        // Stopping-distance boundary lookahead for ALL non-escaping ships:
+        // decelerating from approach speed s takes s*(s+1)/2 hexes.
+        const stoppingPenalty = (
+          distToEdge: number,
+          approachSpeed: number,
+        ): number => {
+          if (approachSpeed <= 0) return 0;
+          const stopDist = (approachSpeed * (approachSpeed + 1)) / 2;
+          if (distToEdge <= stopDist + 1) {
+            const deficit = stopDist + 2 - distToEdge;
+            return (
+              deficit *
+              deficit *
+              cfg.boundaryAvoidanceSeverityMultiplier *
+              cfg.multiplier *
+              3
+            );
+          }
+          return 0;
+        };
+
+        score -= stoppingPenalty(d.q - minQ, -v.dq);
+        score -= stoppingPenalty(maxQ - d.q, v.dq);
+        score -= stoppingPenalty(d.r - minR, -v.dr);
+        score -= stoppingPenalty(maxR - d.r, v.dr);
+
+        if (isRace && nextEdgeDist < cfg.boundaryAvoidanceThreshold) {
+          const projectedSeverity =
+            cfg.boundaryAvoidanceThreshold - nextEdgeDist + 1;
+          score -=
+            projectedSeverity *
+            projectedSeverity *
+            cfg.boundaryAvoidanceSeverityMultiplier *
+            cfg.multiplier *
+            2;
+        }
       }
+    } else if (escapeEdge === 'north') {
+      // Escaping north: still avoid flying off the West, East, or South edges
+      // (which destroys the ship instead of scoring a north escape!).
+      const nonEscapeEdgeDist = Math.min(d.q - minQ, maxQ - d.q, maxR - d.r);
+      if (nonEscapeEdgeDist < 0) {
+        score -= (1 - nonEscapeEdgeDist) * 2_000 * cfg.multiplier;
+      } else if (nonEscapeEdgeDist < cfg.boundaryAvoidanceThreshold) {
+        const severity = cfg.boundaryAvoidanceThreshold - nonEscapeEdgeDist;
+        score -=
+          severity *
+          severity *
+          cfg.boundaryAvoidanceSeverityMultiplier *
+          cfg.multiplier;
+      }
+      const v = course.newVelocity;
+      const stopCheck = (distToEdge: number, approachSpeed: number): number => {
+        if (approachSpeed <= 0) return 0;
+        const stopDist = (approachSpeed * (approachSpeed + 1)) / 2;
+        if (distToEdge <= stopDist + 1) {
+          const deficit = stopDist + 2 - distToEdge;
+          return (
+            deficit *
+            deficit *
+            cfg.boundaryAvoidanceSeverityMultiplier *
+            cfg.multiplier *
+            3
+          );
+        }
+        return 0;
+      };
+      score -= stopCheck(d.q - minQ, -v.dq);
+      score -= stopCheck(maxQ - d.q, v.dq);
+      score -= stopCheck(maxR - d.r, v.dr);
     }
   }
 
@@ -638,6 +813,7 @@ export const scoreCourse = (p: ScoreCourseParams): number => {
     cfg,
     !!p.enemyHasPassengerObjective,
     !!p.enemyHasTargetObjective,
+    !!hiddenIdentityInspection,
   );
 
   return score;

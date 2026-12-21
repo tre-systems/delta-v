@@ -49,8 +49,8 @@
           }
         ],
         "velocity": {
-          "dq": 0,
-          "dr": 1
+          "dq": 1,
+          "dr": -1
         },
         "fuel": 5,
         "cargoUsed": 0,

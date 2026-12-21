@@ -3,7 +3,9 @@ import { describe, expect, it } from 'vitest';
 import {
   applyDamage,
   canAttack,
+  canBaseHitNuke,
   canCounterattack,
+  computeCounterattackRangeMod,
   computeGroupRangeMod,
   computeGroupVelocityMod,
   computeOdds,
@@ -16,12 +18,14 @@ import {
   hasLineOfSight,
   lookupGunCombat,
   lookupOtherDamage,
+  resolveBaseDefense,
   resolveCombat,
   rollD6,
 } from './combat';
 import { SHIP_STATS, type ShipType } from './constants';
-import { asHexKey } from './hex';
-import { asShipId } from './ids';
+import { asHexKey, hexKey } from './hex';
+import { asOrdnanceId, asShipId } from './ids';
+import { buildSolarSystemMap, findBaseHexes } from './map-data';
 import type { Ship, SolarSystemMap } from './types';
 
 const makeShip = (overrides: Partial<Ship> = {}): Ship => ({
@@ -905,10 +909,10 @@ describe('heroism', () => {
     );
 
     expect(result.modifiedRoll).toBe(4);
-    expect(attacker.heroismAvailable).toBe(true);
+    expect(attacker.heroismAvailable).toBe(false);
   });
 
-  it('heroism persists after use', () => {
+  it('heroism is consumed after a single use', () => {
     const attacker = makeShip({
       id: asShipId('a'),
       owner: 0,
@@ -927,7 +931,7 @@ describe('heroism', () => {
 
     resolveCombat([attacker], target, [attacker, target], () => 0.5);
 
-    expect(attacker.heroismAvailable).toBe(true);
+    expect(attacker.heroismAvailable).toBe(false);
   });
 });
 
@@ -1001,5 +1005,187 @@ describe('Triplanetary 2018 gun combat geometry (backlog rulebook audit)', () =>
     expect(notTorpedo).toEqual(
       expect.arrayContaining(['transport', 'packet', 'tanker', 'liner']),
     );
+  });
+
+  it('counterattack range ignores defender stale prior-turn lastMovementPath (ghost-trail fix)', () => {
+    const attacker = makeShip({
+      id: asShipId('att'),
+      owner: 0,
+      originalOwner: 0,
+      type: 'corvette',
+      position: { q: 10, r: 0 },
+      lastMovementPath: [
+        { q: 9, r: 0 },
+        { q: 10, r: 0 },
+      ],
+    });
+    // Defender is currently at (0, 0), 9 hexes away from attacker's path,
+    // but has a stale prior-turn lastMovementPath passing right next to (10, 0).
+    const defender = makeShip({
+      id: asShipId('def'),
+      owner: 1,
+      originalOwner: 1,
+      type: 'corvette',
+      position: { q: 0, r: 0 },
+      lastMovementPath: [
+        { q: 10, r: 0 },
+        { q: 5, r: 0 },
+        { q: 0, r: 0 },
+      ],
+    });
+
+    expect(computeCounterattackRangeMod([defender], attacker)).toBe(9);
+    const result = resolveCombat(
+      [attacker],
+      defender,
+      [attacker, defender],
+      () => 0.5,
+    );
+    expect(result.rangeMod).toBe(9);
+    expect(result.counterattack?.rangeMod).toBe(9);
+  });
+
+  it('checks LOS across all movement path hexes and measures range from closest visible hex', () => {
+    const blockedMap: SolarSystemMap = {
+      hexes: new Map([
+        [
+          asHexKey('0,1'),
+          {
+            terrain: 'planetSurface',
+            body: { name: 'Rock', destructive: false },
+          },
+        ],
+      ]),
+      bodies: [],
+      bounds: { minQ: -5, maxQ: 5, minR: -5, maxR: 5 },
+    };
+    // Closest hex on path (0,0) is blocked by Rock at (0,1) from target (0,2),
+    // but hex (1,0) on lastMovementPath has clear LOS to (0,2) at distance 2.
+    const attacker = makeShip({
+      id: asShipId('att'),
+      owner: 0,
+      position: { q: 0, r: 0 },
+      lastMovementPath: [
+        { q: 1, r: 0 },
+        { q: 0, r: 0 },
+      ],
+    });
+    const target = makeShip({
+      id: asShipId('tgt'),
+      owner: 1,
+      position: { q: 0, r: 2 },
+    });
+
+    expect(hasLineOfSight(attacker, target, blockedMap)).toBe(true);
+    expect(computeRangeMod(attacker, target, blockedMap)).toBe(2);
+  });
+
+  it('heroism requires full group underdog strength and is consumed on counterattack use', () => {
+    // Full group strength is 4 (corsair) vs defender strength 2 (corvette):
+    // lowering declaredAttackStrength to 1 must NOT award underdog heroism.
+    const corsair = makeShip({
+      id: asShipId('att'),
+      owner: 0,
+      type: 'corsair',
+      position: { q: 0, r: 0 },
+    });
+    const target = makeShip({
+      id: asShipId('tgt'),
+      owner: 1,
+      type: 'corvette',
+      position: { q: 0, r: 0 },
+      heroismAvailable: true,
+    });
+
+    const result = resolveCombat(
+      [corsair],
+      target,
+      [corsair, target],
+      () => 0.99,
+      undefined,
+      1,
+    );
+    expect(result.damageResult.type).not.toBe('none');
+    expect(corsair.heroismAvailable).toBe(false);
+    // Counterattack consumed the defender's one-time heroism bonus.
+    expect(target.heroismAvailable).toBe(false);
+  });
+
+  it('base defense fires once at dist 0 on Mars, covers single-base Io, and skips unhittable nukes', () => {
+    const map = buildSolarSystemMap();
+    const marsBases = findBaseHexes(map, 'Mars');
+    const ioBase = findBaseHexes(map, 'Io')[0];
+    expect(marsBases).toHaveLength(6);
+    expect(ioBase).toBeDefined();
+
+    // Enemy orbiting directly over one Mars base must be fired on ONCE, not 3x.
+    const marsResults = resolveBaseDefense(
+      {
+        ships: [
+          makeShip({
+            id: asShipId('enemy'),
+            owner: 1,
+            position: { ...marsBases[0] },
+          }),
+        ],
+        players: [{ bases: marsBases.map(hexKey) }, { bases: [] }],
+      },
+      0,
+      map,
+      () => 0.5,
+    );
+    expect(marsResults).toHaveLength(1);
+    expect(marsResults[0].attackerIds).toEqual([
+      `base:${hexKey(marsBases[0])}`,
+    ]);
+
+    // Single-base moon Io fires at dist 0.
+    const ioResults = resolveBaseDefense(
+      {
+        ships: [
+          makeShip({
+            id: asShipId('enemy-io'),
+            owner: 1,
+            position: { ...ioBase },
+          }),
+        ],
+        players: [{ bases: [hexKey(ioBase)] }, { bases: [] }],
+      },
+      0,
+      map,
+      () => 0.5,
+    );
+    expect(ioResults).toHaveLength(1);
+
+    // Anti-nuke gating: rangeMod + velocityMod <= 3 is hittable; > 3 is skipped.
+    const nearNuke = {
+      id: asOrdnanceId('nuke-near'),
+      type: 'nuke' as const,
+      owner: 1 as const,
+      sourceShipId: null,
+      position: { q: marsBases[0].q + 2, r: marsBases[0].r },
+      velocity: { dq: 0, dr: 0 },
+      turnsRemaining: 4,
+      lifecycle: 'active' as const,
+    };
+    const farNuke = {
+      ...nearNuke,
+      id: asOrdnanceId('nuke-far'),
+      position: { q: marsBases[0].q + 6, r: marsBases[0].r },
+    };
+    expect(canBaseHitNuke(marsBases[0], nearNuke, map)).toBe(true);
+    expect(canBaseHitNuke(marsBases[0], farNuke, map)).toBe(false);
+
+    const nukeResults = resolveBaseDefense(
+      {
+        ships: [],
+        ordnance: [farNuke],
+        players: [{ bases: [hexKey(marsBases[0])] }, { bases: [] }],
+      },
+      0,
+      map,
+      () => 0.99,
+    );
+    expect(nukeResults).toHaveLength(0);
   });
 });

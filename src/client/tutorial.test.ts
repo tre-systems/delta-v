@@ -204,12 +204,79 @@ describe('tutorial', () => {
     reloadedSession.onPhaseChange('astrogation', 1);
 
     expect(document.getElementById('tutorialTipText')?.textContent).toContain(
-      'The course summary previews fuel, speed, and danger',
+      'Check the top Fuel readout and dashed preview',
     );
     expect(window.localStorage.getItem('deltav_tutorial_progress')).toBe(
       '["welcome"]',
     );
 
     reloadedSession.dispose();
+  });
+
+  it('auto-advances gravity and fuel on orders_confirmed, honors once, shows orbit/weak-gravity tips, and restores canvas focus', () => {
+    const canvas = document.createElement('canvas');
+    canvas.id = 'gameCanvas';
+    canvas.tabIndex = -1;
+    document.body.appendChild(canvas);
+
+    const tutorial = createTutorial();
+
+    // Contextual orbit/landing tip
+    tutorial.onPhaseChange('astrogation', 4, {
+      training: true,
+      canLandBody: 'Mars',
+    });
+    expect(document.getElementById('tutorialTipText')?.textContent).toContain(
+      'Mars',
+    );
+    expect(document.getElementById('tutorialTipText')?.textContent).toContain(
+      'LAND',
+    );
+    // once: true prevents repeating on next phase change even without clicking Got it
+    tutorial.hideTip();
+    tutorial.onPhaseChange('astrogation', 5, {
+      training: true,
+      canLandBody: 'Mars',
+    });
+    expect(
+      document.getElementById('tutorialTipText')?.textContent,
+    ).not.toContain('in orbit around Mars');
+
+    // Weak gravity tip
+    tutorial.onPhaseChange('astrogation', 2, { hasWeakGravity: true });
+    expect(document.getElementById('tutorialTipText')?.textContent).toContain(
+      'Weak moon gravity',
+    );
+    tutorial.onGameplayAction('weak_gravity_toggled');
+    expect(document.getElementById('tutorialTip')?.hasAttribute('hidden')).toBe(
+      true,
+    );
+
+    // Auto-advance welcome -> select-ship -> gravity -> fuel via gameplay actions
+    tutorial.reset();
+    tutorial.onPhaseChange('astrogation', 1);
+    tutorial.onGameplayAction('burn_planned');
+    tutorial.onPhaseChange('astrogation', 2);
+    tutorial.onGameplayAction('orders_confirmed');
+    tutorial.onPhaseChange('astrogation', 2);
+    expect(document.getElementById('tutorialTipText')?.textContent).toContain(
+      'gravity rings',
+    );
+    tutorial.onGameplayAction('orders_confirmed');
+    tutorial.onPhaseChange('astrogation', 3);
+    expect(document.getElementById('tutorialTipText')?.textContent).toContain(
+      'top Fuel readout',
+    );
+
+    // Clicking Got it restores focus to #gameCanvas
+    const nextBtn = document.getElementById(
+      'tutorialNextBtn',
+    ) as HTMLButtonElement;
+    nextBtn.focus();
+    nextBtn.click();
+    expect(document.activeElement).toBe(canvas);
+    expect(tutorial.isActive()).toBe(false);
+
+    tutorial.dispose();
   });
 });

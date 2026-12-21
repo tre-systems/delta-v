@@ -106,7 +106,7 @@ export const appendHostedMcpSeatEvent = (
   );
 };
 
-export const readHostedMcpSeatEvents = async (
+export const readHostedMcpSeatEvents = (
   storage: DurableObjectStorage,
   playerId: PlayerId,
   options?: {
@@ -118,45 +118,48 @@ export const readHostedMcpSeatEvents = async (
   bufferedRemaining: number;
   events: HostedMcpBufferedEvent[];
   latestEventId: number;
-}> => {
-  const [stored, nextIdRaw] = await Promise.all([
-    storage.get<HostedMcpBufferedEvent[]>(eventsKey(playerId)),
-    storage.get<number>(eventSeqKey(playerId)),
-  ]);
-  const events = stored ?? [];
-  const filtered = events.filter((event) =>
-    options?.afterEventId === undefined
-      ? true
-      : event.id > options.afterEventId,
-  );
-  const selected = filtered.slice(-(options?.limit ?? 50));
-  if (options?.clear) {
-    await storage.put(eventsKey(playerId), []);
-  }
-  return {
-    events: selected,
-    bufferedRemaining: options?.clear ? 0 : events.length,
-    latestEventId: (nextIdRaw ?? 1) - 1,
-  };
-};
+}> =>
+  serializeMutation(storage, async () => {
+    const [stored, nextIdRaw] = await Promise.all([
+      storage.get<HostedMcpBufferedEvent[]>(eventsKey(playerId)),
+      storage.get<number>(eventSeqKey(playerId)),
+    ]);
+    const events = stored ?? [];
+    const filtered = events.filter((event) =>
+      options?.afterEventId === undefined
+        ? true
+        : event.id > options.afterEventId,
+    );
+    const selected = filtered.slice(-(options?.limit ?? 50));
+    if (options?.clear) {
+      await storage.put(eventsKey(playerId), []);
+    }
+    return {
+      events: selected,
+      bufferedRemaining: options?.clear ? 0 : events.length,
+      latestEventId: (nextIdRaw ?? 1) - 1,
+    };
+  });
 
-export const clearHostedMcpSeatEvents = async (
+export const clearHostedMcpSeatEvents = (
   storage: DurableObjectStorage,
   playerId: PlayerId,
-): Promise<void> => {
-  await storage.put(eventsKey(playerId), []);
-};
-
-export const clearAllHostedMcpSessionState = async (
-  storage: DurableObjectStorage,
-): Promise<void> => {
-  enabledCache.set(storage, [false, false]);
-  await storage.put({
-    [eventsKey(0)]: [],
-    [eventsKey(1)]: [],
-    [eventSeqKey(0)]: 1,
-    [eventSeqKey(1)]: 1,
-    [enabledKey(0)]: false,
-    [enabledKey(1)]: false,
+): Promise<void> =>
+  serializeMutation(storage, async () => {
+    await storage.put(eventsKey(playerId), []);
   });
-};
+
+export const clearAllHostedMcpSessionState = (
+  storage: DurableObjectStorage,
+): Promise<void> =>
+  serializeMutation(storage, async () => {
+    enabledCache.set(storage, [false, false]);
+    await storage.put({
+      [eventsKey(0)]: [],
+      [eventsKey(1)]: [],
+      [eventSeqKey(0)]: 1,
+      [eventSeqKey(1)]: 1,
+      [enabledKey(0)]: false,
+      [enabledKey(1)]: false,
+    });
+  });

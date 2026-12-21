@@ -44,51 +44,60 @@ const createClient = async (server: string, playerKey: string) => {
     name: string,
     args: Record<string, unknown>,
   ): Promise<Record<string, unknown>> => {
-    const res = await fetch(`${server}/mcp`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Accept: 'application/json, text/event-stream',
-        Authorization: `Bearer ${token}`,
-        'MCP-Protocol-Version': '2026-07-28',
-        'MCP-Method': 'tools/call',
-        'MCP-Name': name,
-      },
-      body: JSON.stringify({
-        jsonrpc: '2.0',
-        id: ++rpcId,
-        method: 'tools/call',
-        params: {
-          name,
-          arguments: args,
-          _meta: {
-            'io.modelcontextprotocol/protocolVersion': '2026-07-28',
-            'io.modelcontextprotocol/clientInfo': {
-              name: 'delta-v-sandbox-smoke',
-              version: '1.0',
-            },
-            'io.modelcontextprotocol/clientCapabilities': {},
-          },
+    for (let attempt = 0; attempt < 4; attempt++) {
+      const res = await fetch(`${server}/mcp`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'application/json, text/event-stream',
+          Authorization: `Bearer ${token}`,
+          'MCP-Protocol-Version': '2026-07-28',
+          'MCP-Method': 'tools/call',
+          'MCP-Name': name,
         },
-      }),
-    });
-    if (!res.ok) {
-      throw new Error(`MCP ${name} HTTP ${res.status}: ${await res.text()}`);
+        body: JSON.stringify({
+          jsonrpc: '2.0',
+          id: ++rpcId,
+          method: 'tools/call',
+          params: {
+            name,
+            arguments: args,
+            _meta: {
+              'io.modelcontextprotocol/protocolVersion': '2026-07-28',
+              'io.modelcontextprotocol/clientInfo': {
+                name: 'delta-v-sandbox-smoke',
+                version: '1.0',
+              },
+              'io.modelcontextprotocol/clientCapabilities': {},
+            },
+          },
+        }),
+      });
+      if (res.status === 429 && attempt < 3) {
+        const retrySec = Number(res.headers.get('Retry-After') ?? '5');
+        const delayMs = Math.min(Math.max(retrySec, 1), 65) * 1000;
+        await new Promise((resolve) => setTimeout(resolve, delayMs));
+        continue;
+      }
+      if (!res.ok) {
+        throw new Error(`MCP ${name} HTTP ${res.status}: ${await res.text()}`);
+      }
+      const payload = (await res.json()) as {
+        error?: { message?: string };
+        result?: RpcResult;
+      };
+      if (payload.error) {
+        throw new Error(`MCP ${name} RPC error: ${payload.error.message}`);
+      }
+      const result = payload.result ?? {};
+      if (result.isError) {
+        throw new Error(
+          `MCP ${name} tool error: ${result.content?.[0]?.text ?? JSON.stringify(result)}`,
+        );
+      }
+      return result.structuredContent ?? {};
     }
-    const payload = (await res.json()) as {
-      error?: { message?: string };
-      result?: RpcResult;
-    };
-    if (payload.error) {
-      throw new Error(`MCP ${name} RPC error: ${payload.error.message}`);
-    }
-    const result = payload.result ?? {};
-    if (result.isError) {
-      throw new Error(
-        `MCP ${name} tool error: ${result.content?.[0]?.text ?? JSON.stringify(result)}`,
-      );
-    }
-    return result.structuredContent ?? {};
+    throw new Error(`MCP ${name} exhausted retries after HTTP 429`);
   };
 
   return { callTool };

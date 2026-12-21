@@ -99,17 +99,21 @@ export const initAudio = () => {
   }
 
   const resume = () => {
-    const ac = muted ? ctx : getCtx();
+    if (muted) return;
+    const ac = getCtx();
     if (ac?.state === 'suspended') {
       void ac.resume();
     }
-
-    document.removeEventListener('click', resume);
-    document.removeEventListener('touchstart', resume);
   };
 
   document.addEventListener('click', resume);
-  document.addEventListener('touchstart', resume);
+  document.addEventListener('touchstart', resume, { passive: true });
+  document.addEventListener('keydown', resume);
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') {
+      resume();
+    }
+  });
 };
 
 const positiveFrequency = (frequency: number): number => Math.max(1, frequency);

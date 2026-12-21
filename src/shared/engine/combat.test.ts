@@ -2,7 +2,12 @@ import { describe, expect, it } from 'vitest';
 import { must } from '../assert';
 import { asHexKey, hexKey } from '../hex';
 import { asGameId, asOrdnanceId, asShipId, combatTargetKey } from '../ids';
-import { buildSolarSystemMap, findBaseHex, SCENARIOS } from '../map-data';
+import {
+  buildSolarSystemMap,
+  findBaseHex,
+  findBaseHexes,
+  SCENARIOS,
+} from '../map-data';
 import type {
   EngineError,
   GameState,
@@ -13,12 +18,14 @@ import type {
 import {
   beginCombatPhase,
   endCombat,
+  hasManualCombatTargets,
   processCombat,
   processSingleCombat,
   shouldEnterCombatPhase,
   skipCombat,
 } from './combat';
 import { createGameOrThrow } from './game-engine';
+import { applyTurnAdvanceTransition } from './turn-advance';
 
 const makeShip = (overrides: Partial<Ship> = {}): Ship => ({
   id: asShipId('ship0'),
@@ -1594,5 +1601,246 @@ describe('processSingleCombat', () => {
       Math.random,
     );
     expect('error' in result && result.error.message).toContain('detected');
+  });
+});
+
+describe('Wave 1B combat, hazard, counterattack, and base defense fixes', () => {
+  it('hasManualCombatTargets ignores undetected enemy ships', () => {
+    const state = makeCombatState();
+    state.ships[1].detected = false;
+    expect(hasManualCombatTargets(state, openMap)).toBe(false);
+    expect(shouldEnterCombatPhase(state, openMap)).toBe(false);
+  });
+
+  it('shouldEnterCombatPhase aligns base defense on dist 0 and hittable anti-nuke range', () => {
+    const solarMap = buildSolarSystemMap();
+    const ioBase = findBaseHexes(solarMap, 'Io')[0];
+    const state = createGameOrThrow(
+      SCENARIOS.biplanetary,
+      solarMap,
+      asGameId('BD-GATE'),
+      findBaseHex,
+    );
+    state.activePlayer = 0;
+    state.players[0].bases = [hexKey(ioBase)];
+    state.ships[0].lifecycle = 'landed';
+    state.ships[1].lifecycle = 'active';
+    state.ships[1].detected = false;
+
+    // Adjacent (dist 1) is NOT a base defense target.
+    state.ships[1].position = { q: ioBase.q, r: ioBase.r - 1 };
+    expect(shouldEnterCombatPhase(state, solarMap)).toBe(false);
+
+    // Directly above Io base (dist 0) IS a base defense target.
+    state.ships[1].position = { ...ioBase };
+    expect(shouldEnterCombatPhase(state, solarMap)).toBe(true);
+
+    // Distant unhittable nuke across the solar system does NOT force combat.
+    state.ships[1].position = { q: 25, r: 25 };
+    state.ordnance = [
+      makeOrdnance({
+        id: asOrdnanceId('far-nuke'),
+        owner: 1,
+        type: 'nuke',
+        position: { q: ioBase.q + 8, r: ioBase.r },
+      }),
+    ];
+    expect(shouldEnterCombatPhase(state, solarMap)).toBe(false);
+
+    // Close hittable nuke DOES enter combat.
+    state.ordnance[0].position = { q: ioBase.q + 2, r: ioBase.r };
+    expect(shouldEnterCombatPhase(state, solarMap)).toBe(true);
+  });
+
+  it('processSingleCombat rejects combatDisabled scenarios and resolves pending asteroid hazards', () => {
+    const disabledState = makeCombatState();
+    disabledState.scenarioRules.combatDisabled = true;
+    const disabledRes = processSingleCombat(
+      disabledState,
+      0,
+      {
+        attackerIds: [asShipId('a0')],
+        targetId: asShipId('e0'),
+        targetType: 'ship',
+        attackStrength: null,
+      },
+      openMap,
+      () => 0.5,
+    );
+    expect('error' in disabledRes && disabledRes.error.message).toContain(
+      'not allowed',
+    );
+
+    const hazardState = makeCombatState();
+    hazardState.pendingAsteroidHazards = [
+      { shipId: asShipId('a0'), hex: { q: 0, r: 0 } },
+    ];
+    // Roll 1 -> no damage from asteroid hazard, then gun attack resolves cleanly.
+    const hazardRes = processSingleCombat(
+      hazardState,
+      0,
+      {
+        attackerIds: [asShipId('a0')],
+        targetId: asShipId('e0'),
+        targetType: 'ship',
+        attackStrength: null,
+      },
+      openMap,
+      () => 0.01,
+    );
+    expect('error' in hazardRes).toBe(false);
+    if ('error' in hazardRes) return;
+    expect(hazardRes.state.pendingAsteroidHazards).toEqual([]);
+    expect(
+      hazardRes.results.some((r) => r.attackType === 'asteroidHazard'),
+    ).toBe(true);
+  });
+
+  it('filters counterattack-disabled ships from split-fire continuations and enforces once-per-phase counterattack', () => {
+    // Batch split-fire: a0 (corsair) + a1 (corsair) vs e0 (dreadnaught) and e1 (transport) stacked at (1,0).
+    // On attack 1, e0 counterattacks and eliminates a0 (strongest/tie-break).
+    // On attack 2, only surviving a1 fires, and e0 cannot counterattack a second time!
+    const batchState = makeCombatState();
+    batchState.ships = [
+      makeShip({
+        id: asShipId('a0'),
+        type: 'corsair',
+        owner: 0,
+        position: { q: 0, r: 0 },
+      }),
+      makeShip({
+        id: asShipId('a1'),
+        type: 'corsair',
+        owner: 0,
+        position: { q: 0, r: 0 },
+      }),
+      makeShip({
+        id: asShipId('e0'),
+        type: 'dreadnaught',
+        owner: 1,
+        position: { q: 1, r: 0 },
+      }),
+      makeShip({
+        id: asShipId('e1'),
+        type: 'transport',
+        owner: 1,
+        position: { q: 1, r: 0 },
+      }),
+    ];
+    // First roll = 0.01 (primary misses), second roll = 0.99 (dreadnaught counterattack hits a0 hard).
+    const rolls = [0.01, 0.99, 0.5, 0.5];
+    let idx = 0;
+    const batchRes = processCombat(
+      batchState,
+      0,
+      [
+        {
+          attackerIds: [asShipId('a0'), asShipId('a1')],
+          targetId: asShipId('e0'),
+          targetType: 'ship',
+          attackStrength: 4,
+        },
+        {
+          attackerIds: [asShipId('a0'), asShipId('a1')],
+          targetId: asShipId('e1'),
+          targetType: 'ship',
+          attackStrength: 4,
+        },
+      ],
+      openMap,
+      () => rolls[idx++] ?? 0.5,
+    );
+    expect('error' in batchRes).toBe(false);
+    if ('error' in batchRes) return;
+    expect(batchRes.results).toHaveLength(2);
+    // Attack 1 triggered counterattack from e0 disabling/destroying a0.
+    expect(batchRes.results[0].counterattack?.attackerIds).toEqual(['e0']);
+    // Attack 2 must NOT include disabled/destroyed a0, AND e0 must NOT counterattack twice.
+    expect(batchRes.results[1].attackerIds).toEqual(['a1']);
+    expect(batchRes.results[1].counterattack).toBeNull();
+
+    // Sequential once-per-phase counterattack limit:
+    const seqState = makeCombatState();
+    seqState.ships = [
+      makeShip({ id: asShipId('a0'), owner: 0, position: { q: 0, r: 0 } }),
+      makeShip({ id: asShipId('a1'), owner: 0, position: { q: 0, r: 1 } }),
+      makeShip({ id: asShipId('e0'), owner: 1, position: { q: 1, r: 0 } }),
+      makeShip({ id: asShipId('e1'), owner: 1, position: { q: 1, r: 0 } }),
+    ];
+    const first = processSingleCombat(
+      seqState,
+      0,
+      {
+        attackerIds: [asShipId('a0')],
+        targetId: asShipId('e0'),
+        targetType: 'ship',
+        attackStrength: null,
+      },
+      openMap,
+      () => 0.01,
+    );
+    expect('error' in first).toBe(false);
+    if ('error' in first) return;
+    expect(first.results[0].counterattack?.attackerIds.sort()).toEqual([
+      'e0',
+      'e1',
+    ]);
+    expect(first.state.combatCounterattackedThisPhase?.sort()).toEqual([
+      'e0',
+      'e1',
+    ]);
+
+    const second = processSingleCombat(
+      first.state,
+      0,
+      {
+        attackerIds: [asShipId('a1')],
+        targetId: asShipId('e1'),
+        targetType: 'ship',
+        attackStrength: null,
+      },
+      openMap,
+      () => 0.01,
+    );
+    expect('error' in second).toBe(false);
+    if ('error' in second) return;
+    expect(second.results[0].counterattack).toBeNull();
+  });
+
+  it('skipCombat removes ordnance destroyed by base defense', () => {
+    const solarMap = buildSolarSystemMap();
+    const marsBase = must(findBaseHex(solarMap, 'Mars'));
+    const state = createGameOrThrow(
+      SCENARIOS.biplanetary,
+      solarMap,
+      asGameId('SKIP-ORD'),
+      findBaseHex,
+    );
+    state.phase = 'combat';
+    state.activePlayer = 0;
+    state.ordnance = [
+      makeOrdnance({
+        id: asOrdnanceId('nuke-near'),
+        owner: 1,
+        type: 'nuke',
+        position: { ...marsBase },
+      }),
+    ];
+    const res = skipCombat(state, 0, solarMap, () => 0.99);
+    expect('error' in res).toBe(false);
+    if ('error' in res) return;
+    expect(res.state.ordnance).toHaveLength(0);
+  });
+
+  it('applyTurnAdvanceTransition resets outgoing player lastMovementPath', () => {
+    const state = makeCombatState();
+    state.ships[0].position = { q: 5, r: 2 };
+    state.ships[0].lastMovementPath = [
+      { q: 0, r: 0 },
+      { q: 3, r: 1 },
+      { q: 5, r: 2 },
+    ];
+    applyTurnAdvanceTransition(state, { turn: 1, activePlayer: 1 });
+    expect(state.ships[0].lastMovementPath).toEqual([{ q: 5, r: 2 }]);
   });
 });

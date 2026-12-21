@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 
+import { OFFICIAL_QUICK_MATCH_BOT_PLAYER_KEY } from '../../shared/player';
 import type { Env } from '../env';
 import { verifyAgentToken } from './';
 import { handleAgentTokenIssue } from './issue-route';
@@ -206,6 +207,36 @@ describe('handleAgentTokenIssue', () => {
       env(),
     );
     expect(res.status).toBe(400);
+  });
+
+  it('blocks Official Quick Match Bot and dev quickmatch identity hijack', async () => {
+    const { db, byKey, credentials } = buildMockDb();
+
+    const officialRes = await handleAgentTokenIssue(
+      post({
+        playerKey: OFFICIAL_QUICK_MATCH_BOT_PLAYER_KEY,
+        claim: { username: 'FakeBot' },
+      }),
+      env(db),
+    );
+    expect(officialRes.status).toBe(400);
+    expect(await officialRes.json()).toMatchObject({
+      ok: false,
+      error: 'invalid_player_key',
+    });
+
+    const devQmRes = await handleAgentTokenIssue(
+      post({ playerKey: 'agent_devqm_hijack123' }),
+      env(db),
+    );
+    expect(devQmRes.status).toBe(400);
+    expect(await devQmRes.json()).toMatchObject({
+      ok: false,
+      error: 'invalid_player_key',
+    });
+
+    expect(byKey.size).toBe(0);
+    expect(credentials.size).toBe(0);
   });
 
   it('issues a valid token for a well-formed agent_ key', async () => {

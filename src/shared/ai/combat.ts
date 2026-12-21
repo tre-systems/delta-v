@@ -1,9 +1,9 @@
 import {
   canAttack,
-  computeGroupRangeMod,
-  computeGroupRangeModToTarget,
-  computeGroupVelocityMod,
-  computeGroupVelocityModToTarget,
+  computeRangeMod,
+  computeRangeModToTarget,
+  computeVelocityMod,
+  computeVelocityModToTarget,
   hasLineOfSight,
   hasLineOfSightToTarget,
 } from '../combat';
@@ -17,7 +17,7 @@ import type {
   Ship,
   SolarSystemMap,
 } from '../types';
-import { minBy, sumBy } from '../util';
+import { minBy } from '../util';
 import { estimateTurnsToTargetLanding } from './common';
 import { type AIDifficulty, resolveAIConfig } from './config';
 import { buildAIDoctrineContext } from './doctrine';
@@ -167,6 +167,31 @@ export const aiCombat = (
 
   for (const enemy of enemyShips) {
     if (enemy.lifecycle === 'landed') continue;
+
+    // In hidden-identity escape scenarios, Enforcers ignore revealed decoys
+    // and hold fire on a heavily disabled fugitive when an Enforcer is already
+    // positioned to board and capture it for a decisive victory.
+    if (caps.hiddenIdentityInspection && !player.escapeWins) {
+      if (enemy.identity?.revealed && !enemy.identity.hasFugitives) {
+        continue;
+      }
+      if (
+        enemy.identity?.revealed &&
+        enemy.identity.hasFugitives &&
+        enemy.damage.disabledTurns >= 2 &&
+        myShips.some(
+          (ally) =>
+            hexDistance(ally.position, enemy.position) <= 2 &&
+            hexDistance(
+              { q: ally.velocity.dq, r: ally.velocity.dr },
+              { q: enemy.velocity.dq, r: enemy.velocity.dr },
+            ) <= 1,
+        )
+      ) {
+        continue;
+      }
+    }
+
     if (
       singleShipObjectiveDuel &&
       homeHex != null &&
@@ -212,16 +237,31 @@ export const aiCombat = (
 
     if (attackersForTarget.length === 0) continue;
 
-    const avgDist =
-      sumBy(attackersForTarget, (attacker) =>
-        hexDistance(attacker.position, enemy.position),
-      ) / attackersForTarget.length;
-    const rangeMod = computeGroupRangeMod(attackersForTarget, enemy);
-    const velMod = computeGroupVelocityMod(attackersForTarget, enemy);
-    const totalMod = rangeMod + velMod;
+    // Score each target using its best available LOS attacker rather than the
+    // worst group modifier so close ships aren't buried behind distant allies.
+    const bestAttacker = minBy(
+      attackersForTarget,
+      (attacker) =>
+        computeRangeMod(attacker, enemy, map) +
+        computeVelocityMod(attacker, enemy),
+    );
+    const bestDist = bestAttacker
+      ? hexDistance(bestAttacker.position, enemy.position)
+      : 0;
+    const totalMod = bestAttacker
+      ? computeRangeMod(bestAttacker, enemy, map) +
+        computeVelocityMod(bestAttacker, enemy)
+      : 0;
     const passengerObjectiveTargetBonus =
       caps.targetWinRequiresPassengers && (enemy.passengersAboard ?? 0) > 0
         ? 80
+        : 0;
+    const revealedFugitiveBonus =
+      caps.hiddenIdentityInspection &&
+      !player.escapeWins &&
+      enemy.identity?.revealed &&
+      enemy.identity.hasFugitives
+        ? 60
         : 0;
     const passengerCarrierThreatBonus =
       caps.targetWinRequiresPassengers &&
@@ -235,8 +275,9 @@ export const aiCombat = (
           )
         : 0;
     const score =
-      passengerObjectiveTargetBonus -
-      avgDist * cfg.targetDistPenalty -
+      passengerObjectiveTargetBonus +
+      revealedFugitiveBonus -
+      bestDist * cfg.targetDistPenalty -
       totalMod * cfg.targetModPenalty +
       enemy.damage.disabledTurns * cfg.targetDisabledBonus +
       passengerCarrierThreatBonus;
@@ -259,12 +300,19 @@ export const aiCombat = (
 
     if (attackersForTarget.length === 0) continue;
 
-    const avgDist =
-      sumBy(attackersForTarget, (attacker) =>
-        hexDistance(attacker.position, nuke.position),
-      ) / attackersForTarget.length;
-    const rangeMod = computeGroupRangeModToTarget(attackersForTarget, nuke);
-    const velMod = computeGroupVelocityModToTarget(attackersForTarget, nuke);
+    const bestAttacker = minBy(
+      attackersForTarget,
+      (attacker) =>
+        computeRangeModToTarget(attacker, nuke, map) +
+        computeVelocityModToTarget(attacker, nuke),
+    );
+    const bestDist = bestAttacker
+      ? hexDistance(bestAttacker.position, nuke.position)
+      : 0;
+    const totalMod = bestAttacker
+      ? computeRangeModToTarget(bestAttacker, nuke, map) +
+        computeVelocityModToTarget(bestAttacker, nuke)
+      : 0;
     const ownShips = state.ships.filter(
       (ship) => ship.owner === playerId && ship.lifecycle !== 'destroyed',
     );
@@ -280,8 +328,8 @@ export const aiCombat = (
     const score =
       cfg.nukeThreatBase +
       threat * cfg.nukeThreatWeight -
-      avgDist * cfg.targetDistPenalty -
-      (rangeMod + velMod) * cfg.targetModPenalty;
+      bestDist * cfg.targetDistPenalty -
+      totalMod * cfg.targetModPenalty;
 
     scored.push({
       targetId: nuke.id,
@@ -334,6 +382,12 @@ export const aiCombat = (
 
       if (!enemy) continue;
 
+      const hasOtherTargets = orderedTargets.some(
+        (other) =>
+          !committedTargets.has(
+            combatTargetKey(other.targetType, other.targetId),
+          ) && combatTargetKey(other.targetType, other.targetId) !== targetKey,
+      );
       const attackGroupPlan = chooseCombatAttackGroupPlan({
         targetId: target.targetId,
         targetType: target.targetType,
@@ -341,6 +395,10 @@ export const aiCombat = (
         availableAttackers,
         shipRoles,
         minRollThreshold,
+        map,
+        allShips: state.ships,
+        evaluateCounterattackRisk: difficulty === 'hard',
+        hasOtherTargets,
       });
 
       if (!attackGroupPlan) {
@@ -375,13 +433,16 @@ export const aiCombat = (
         committedAttackers.add(attackerId);
       }
     } else {
+      const nukeTarget = enemyNukes.find((ord) => ord.id === target.targetId);
       const attackGroupPlan = chooseCombatAttackGroupPlan({
         targetId: target.targetId,
         targetType: target.targetType,
         enemyShip: null,
+        targetOrdnance: nukeTarget ?? null,
         availableAttackers,
         shipRoles,
         minRollThreshold,
+        map,
       });
 
       if (!attackGroupPlan) continue;

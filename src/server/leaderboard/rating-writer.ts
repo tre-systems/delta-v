@@ -182,6 +182,19 @@ export const writeAndReportMatchRatingIfEligible = async (
   roomConfig: RoomConfig,
   now = Date.now(),
 ): Promise<WriteMatchRatingResult> => {
+  const isEarlyDisconnectForfeit =
+    state.turnNumber <= 1 &&
+    (state.outcome?.reason?.toLowerCase().includes('disconnected') ?? false);
+  if (isEarlyDisconnectForfeit) {
+    const skipped: WriteMatchRatingResult = {
+      ok: true,
+      wrote: false,
+      reason: 'early_disconnect_forfeit',
+    };
+    reportMatchRatingResult(deps, state, skipped);
+    return skipped;
+  }
+
   const winner = state.outcome?.winner ?? null;
   const result = await writeMatchRatingIfEligible({
     db: deps.db,

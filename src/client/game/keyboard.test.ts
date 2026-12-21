@@ -30,8 +30,13 @@ const actionFor = (
   key: string,
   overrides: Partial<KeyboardShortcutContext> = {},
   shiftKey = false,
+  code?: string,
 ) => {
-  return deriveKeyboardAction(createContext(overrides), { key, shiftKey });
+  return deriveKeyboardAction(createContext(overrides), {
+    key,
+    shiftKey,
+    ...(code ? { code } : {}),
+  });
 };
 
 describe('game-client-keyboard', () => {
@@ -227,15 +232,120 @@ describe('game-client-keyboard', () => {
     });
 
     expect(actionFor('+', { state: 'playing_combat' })).toEqual({
-      kind: 'adjustCombatStrength',
-      preventDefault: true,
-      delta: 1,
+      kind: 'zoomCamera',
+      preventDefault: false,
+      factor: 1.15,
     });
 
     expect(actionFor('-', { state: 'playing_combat' })).toEqual({
-      kind: 'adjustCombatStrength',
+      kind: 'zoomCamera',
+      preventDefault: false,
+      factor: 0.87,
+    });
+  });
+
+  it('matches Shift+1..6 via event.code for overload and never leaks to regular burns', () => {
+    expect(
+      actionFor(
+        '1',
+        {
+          state: 'playing_astrogation',
+          selectedShipId: 'ship-0',
+          selectedShipCanOverload: true,
+          selectedShipBurnDirection: 0,
+        },
+        true,
+        'Digit1',
+      ),
+    ).toEqual({
+      kind: 'setOverloadDirection',
+      preventDefault: false,
+      shipId: 'ship-0',
+      direction: 0,
+    });
+
+    expect(
+      actionFor(
+        '2',
+        {
+          state: 'playing_astrogation',
+          selectedShipId: 'ship-0',
+          selectedShipCanOverload: false,
+          selectedShipBurnDirection: null,
+        },
+        true,
+        'Digit2',
+      ),
+    ).toEqual({
+      kind: 'none',
+      preventDefault: false,
+    });
+  });
+
+  it('wires 1-6 to cycle torpedo boost direction during ordnance', () => {
+    expect(
+      actionFor('3', {
+        state: 'playing_ordnance',
+        hasSelectedShip: true,
+        torpedoAccelDirection: null,
+        torpedoAccelSteps: null,
+      }),
+    ).toEqual({
+      kind: 'setTorpedoAccel',
+      preventDefault: false,
+      direction: 2,
+      steps: 1,
+    });
+
+    expect(
+      actionFor('3', {
+        state: 'playing_ordnance',
+        hasSelectedShip: true,
+        torpedoAccelDirection: 2,
+        torpedoAccelSteps: 1,
+      }),
+    ).toEqual({
+      kind: 'setTorpedoAccel',
+      preventDefault: false,
+      direction: 2,
+      steps: 2,
+    });
+
+    expect(
+      actionFor('3', {
+        state: 'playing_ordnance',
+        hasSelectedShip: true,
+        torpedoAccelDirection: 2,
+        torpedoAccelSteps: 2,
+      }),
+    ).toEqual({
+      kind: 'setTorpedoAccel',
+      preventDefault: false,
+      direction: null,
+      steps: null,
+    });
+  });
+
+  it('keeps S panning the camera and binds X to skip ship in astrogation and ordnance', () => {
+    expect(actionFor('s', { state: 'playing_astrogation' })).toEqual({
+      kind: 'panCamera',
+      preventDefault: false,
+      dx: 0,
+      dy: -40,
+    });
+    expect(actionFor('s', { state: 'playing_ordnance' })).toEqual({
+      kind: 'panCamera',
+      preventDefault: false,
+      dx: 0,
+      dy: -40,
+    });
+    expect(actionFor('x', { state: 'playing_astrogation' })).toEqual({
+      kind: 'skipShipBurn',
       preventDefault: true,
-      delta: -1,
+    });
+    expect(actionFor('x', { state: 'playing_ordnance' })).toEqual({
+      kind: 'skipOrdnanceShip',
+      preventDefault: true,
     });
   });
 

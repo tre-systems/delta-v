@@ -47,6 +47,7 @@ export interface LocalGameFlowDeps {
   transitionToPhase: () => void;
   logText: (text: string) => void;
   showToast: (message: string, type: 'error' | 'info' | 'success') => void;
+  rng?: () => number;
 }
 
 export const isGameOver = (deps: LocalGameFlowDeps): boolean =>
@@ -175,6 +176,8 @@ export const runAITurn = async (deps: LocalGameFlowDeps): Promise<void> => {
       deps.getPlayerId() as PlayerId,
       deps.getMap(),
       deps.getAIDifficulty(),
+      undefined,
+      deps.rng,
     );
 
     if (plan.kind === 'none') {

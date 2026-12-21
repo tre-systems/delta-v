@@ -299,22 +299,25 @@ describe('game-client-message-plans', () => {
     });
   });
 
-  it('derives a structured actionRejected plan', () => {
+  it('derives a structured actionRejected plan including authoritative state and transition flag', () => {
     const state = createState({ turnNumber: 5, phase: 'ordnance' });
     expect(
-      derive({
-        type: 'actionRejected',
-        reason: 'stalePhase',
-        message: 'expected phase astrogation but server is in ordnance',
-        submitterPlayerId: 1,
-        expected: { turn: 4, phase: 'astrogation' },
-        actual: {
-          turn: 5,
-          phase: 'ordnance',
-          activePlayer: 0,
+      derive(
+        {
+          type: 'actionRejected',
+          reason: 'stalePhase',
+          message: 'expected phase astrogation but server is in ordnance',
+          submitterPlayerId: 1,
+          expected: { turn: 4, phase: 'astrogation' },
+          actual: {
+            turn: 5,
+            phase: 'ordnance',
+            activePlayer: 0,
+          },
+          state,
         },
-        state,
-      }),
+        'playing_astrogation',
+      ),
     ).toEqual({
       kind: 'actionRejected',
       reason: 'stalePhase',
@@ -326,7 +329,49 @@ describe('game-client-message-plans', () => {
         phase: 'ordnance',
         activePlayer: 0,
       },
+      state,
+      shouldTransition: true,
     });
+
+    expect(
+      derive(
+        {
+          type: 'actionRejected',
+          reason: 'stalePhase',
+          message: 'expected phase astrogation but server is in ordnance',
+          expected: { turn: 4, phase: 'astrogation' },
+          actual: {
+            turn: 5,
+            phase: 'ordnance',
+            activePlayer: 0,
+          },
+          state,
+        },
+        'playing_movementAnim',
+      ),
+    ).toMatchObject({
+      kind: 'actionRejected',
+      state,
+      shouldTransition: false,
+    });
+  });
+
+  it('derives reconnect gameStart plans for ordnance, combat, logistics, and gameOver', () => {
+    for (const [phase, expected] of [
+      ['ordnance', 'playing_ordnance'],
+      ['combat', 'playing_combat'],
+      ['logistics', 'playing_logistics'],
+      ['gameOver', 'gameOver'],
+    ] as const) {
+      const state = createState({ phase, activePlayer: 0 });
+      expect(
+        derive({ type: 'gameStart', state }, 'waitingForOpponent'),
+      ).toEqual({
+        kind: 'gameStart',
+        state,
+        nextState: expected,
+      });
+    }
   });
 
   it('derives a structured actionAccepted plan', () => {

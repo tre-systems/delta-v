@@ -530,4 +530,29 @@ describe('game-command-router', () => {
 
     expect(ordnanceLogText).toHaveBeenCalledWith('Select a ship first');
   });
+
+  it('clears the synthetic burn when toggling LAND off, while preserving manual burns', () => {
+    const { deps } = createDeps();
+    const shipId = asShipId('ship-0');
+    deps.ctx.planningState.selectShip(shipId);
+
+    // Toggle LAND on with no existing burn -> injects synthetic burn 0
+    dispatchGameCommand(deps, { type: 'landFromOrbit' });
+    expect(deps.ctx.planningState.landingShips.has(shipId)).toBe(true);
+    expect(deps.ctx.planningState.burns.get(shipId)).toBe(0);
+
+    // Toggle LAND off -> clears synthetic burn cleanly
+    dispatchGameCommand(deps, { type: 'landFromOrbit' });
+    expect(deps.ctx.planningState.landingShips.has(shipId)).toBe(false);
+    expect(deps.ctx.planningState.burns.has(shipId)).toBe(false);
+
+    // Manual burn already set before toggling LAND is preserved on toggle off
+    deps.ctx.planningState.setShipBurn(shipId, 3);
+    dispatchGameCommand(deps, { type: 'landFromOrbit' });
+    expect(deps.ctx.planningState.landingShips.has(shipId)).toBe(true);
+    expect(deps.ctx.planningState.burns.get(shipId)).toBe(3);
+    dispatchGameCommand(deps, { type: 'landFromOrbit' });
+    expect(deps.ctx.planningState.landingShips.has(shipId)).toBe(false);
+    expect(deps.ctx.planningState.burns.get(shipId)).toBe(3);
+  });
 });

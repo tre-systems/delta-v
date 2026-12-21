@@ -25,7 +25,7 @@ describe('autoJoinFromUrl', () => {
 
     expect(window.location.search).toBe('');
     expect(joinGame).not.toHaveBeenCalled();
-    expect(resumeLocalGame).toHaveBeenCalledOnce();
+    expect(resumeLocalGame).not.toHaveBeenCalled();
     expect(setMenuState).toHaveBeenCalledOnce();
   });
 
@@ -45,14 +45,14 @@ describe('autoJoinFromUrl', () => {
     expect(joinGame).toHaveBeenCalledWith('ABCDE', null);
   });
 
-  it('restores a local game when there is no URL-driven session', () => {
+  it('lands on the menu instead of silently auto-resuming a stored local match', () => {
     const resumeLocalGame = vi.fn(() => true);
     const setMenuState = vi.fn();
 
     autoJoinFromUrl(vi.fn(), vi.fn(), vi.fn(), resumeLocalGame, setMenuState);
 
-    expect(resumeLocalGame).toHaveBeenCalledOnce();
-    expect(setMenuState).not.toHaveBeenCalled();
+    expect(resumeLocalGame).not.toHaveBeenCalled();
+    expect(setMenuState).toHaveBeenCalledOnce();
     expect(window.location.pathname).toBe('/');
   });
 });

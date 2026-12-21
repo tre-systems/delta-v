@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
+import { OFFICIAL_QUICK_MATCH_BOT_PLAYER_KEY } from '../../shared/player';
 import {
   AGENT_TOKEN_DEFAULT_TTL_MS,
   extractBearerToken,
@@ -86,6 +87,13 @@ describe('isValidAgentPlayerKey', () => {
 
   it('reserves the server-generated OAuth player-key namespace', () => {
     expect(isValidAgentPlayerKey('agent_oauth_player1')).toBe(false);
+  });
+
+  it('reserves the Official Quick Match Bot and dev quickmatch bot keys', () => {
+    expect(isValidAgentPlayerKey(OFFICIAL_QUICK_MATCH_BOT_PLAYER_KEY)).toBe(
+      false,
+    );
+    expect(isValidAgentPlayerKey('agent_devqm_ticket123')).toBe(false);
   });
 
   it('rejects keys with bad chars', () => {

@@ -7,6 +7,7 @@ import {
   parseHexKey,
 } from '../hex';
 import { asShipId, type GameId } from '../ids';
+import { mulberry32 } from '../prng';
 import type { ScenarioKey } from '../scenario-definitions';
 import { SCENARIOS } from '../scenario-definitions';
 import {
@@ -305,6 +306,17 @@ const validateScenarioShipPlacements = (
         );
       }
 
+      if (
+        ship.startLanded !== false &&
+        (ship.velocity.dq !== 0 || ship.velocity.dr !== 0)
+      ) {
+        return engineError(
+          ErrorCode.INVALID_INPUT,
+          `Scenario ${scenario.name} gives landed player ${playerIndex} ` +
+            `${ship.type} non-zero velocity (${ship.velocity.dq}, ${ship.velocity.dr})`,
+        );
+      }
+
       if (ship.startLanded === false) {
         const startHex = map.hexes.get(hexKey(ship.position));
 
@@ -383,6 +395,15 @@ const resolveStartingPlacement = (
   };
 };
 
+const hashGameCode = (gameCode: string): number => {
+  let hash = 2166136261;
+  for (let i = 0; i < gameCode.length; i++) {
+    hash ^= gameCode.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  return hash | 0;
+};
+
 // Pure game engine -- no IO, no networking,
 // no storage. All game logic lives here so it can
 // be unit tested.
@@ -397,9 +418,10 @@ export const createGame = (
     q: number;
     r: number;
   } | null,
-  rng: () => number = Math.random,
+  rng?: () => number,
   scenarioKey?: ScenarioKey,
 ): Result<GameState, EngineError> => {
+  const effectiveRng = rng ?? mulberry32(hashGameCode(gameCode));
   const playerCountError = validateScenarioPlayerCount(scenario);
 
   if (playerCountError) {
@@ -525,7 +547,7 @@ export const createGame = (
       };
     }
 
-    const fugitive = randomChoice(playerShips, rng);
+    const fugitive = randomChoice(playerShips, effectiveRng);
 
     if (fugitive.identity) {
       fugitive.identity.hasFugitives = true;
@@ -535,9 +557,10 @@ export const createGame = (
   const hasFleetBuilding = ([0, 1] as PlayerId[]).some(
     (playerId) => (getScenarioStartingCredits(scenario, playerId) ?? 0) > 0,
   );
-  const activePlayer = scenario.rules?.randomizeStartingPlayer
-    ? ((rng() < 0.5 ? 0 : 1) as PlayerId)
-    : (scenario.startingPlayer ?? 0);
+  const activePlayer =
+    scenario.rules?.randomizeStartingPlayer && rng !== undefined
+      ? ((effectiveRng() < 0.5 ? 0 : 1) as PlayerId)
+      : (scenario.startingPlayer ?? 0);
 
   return {
     ok: true,
@@ -595,6 +618,9 @@ export const createGame = (
                 : undefined,
             }
           : undefined,
+        ...(scenario.rules?.maxTurns != null
+          ? { maxTurns: scenario.rules.maxTurns }
+          : {}),
         aiConfigOverrides: scenario.rules?.aiConfigOverrides
           ? { ...scenario.rules.aiConfigOverrides }
           : undefined,
@@ -603,6 +629,7 @@ export const createGame = (
       turnNumber: 1,
       phase: hasFleetBuilding ? 'fleetBuilding' : 'astrogation',
       activePlayer,
+      startingPlayer: activePlayer,
       ships,
       ordnance: [],
       pendingAstrogationOrders: null,

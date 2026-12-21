@@ -160,6 +160,18 @@ export const createHUDChromeView = (deps: HUDChromeViewDeps): HUDChromeView => {
     };
   };
 
+  const focusHelpTop = (): void => {
+    helpOverlayEl.scrollTop = 0;
+    const helpTitleEl = document.getElementById(
+      'helpTitle',
+    ) as HTMLElement | null;
+    const target = helpTitleEl ?? helpOverlayEl;
+    if (!target.hasAttribute('tabindex')) {
+      target.setAttribute('tabindex', '-1');
+    }
+    target.focus({ preventScroll: true });
+  };
+
   const toggleHelpOverlay = (): void => {
     const opening = !helpOverlayVisibleSignal.peek();
 
@@ -173,7 +185,7 @@ export const createHUDChromeView = (deps: HUDChromeViewDeps): HUDChromeView => {
 
     queueMicrotask(() => {
       if (opening) {
-        helpCloseBtn.focus();
+        focusHelpTop();
         return;
       }
 
@@ -528,7 +540,11 @@ export const createHUDChromeView = (deps: HUDChromeViewDeps): HUDChromeView => {
 
       const keyEvent = event as KeyboardEvent;
 
-      if (keyEvent.key === 'Escape') {
+      if (
+        keyEvent.key === 'Escape' ||
+        keyEvent.key === '?' ||
+        keyEvent.key === '/'
+      ) {
         keyEvent.preventDefault();
         toggleHelpOverlay();
         return;
@@ -546,9 +562,15 @@ export const createHUDChromeView = (deps: HUDChromeViewDeps): HUDChromeView => {
       const first = focusable[0];
       const last = focusable[focusable.length - 1];
       const active = document.activeElement as HTMLElement | null;
+      const onDialogHeader =
+        active === helpOverlayEl || active?.id === 'helpTitle';
 
       if (keyEvent.shiftKey) {
-        if (active === first || !helpOverlayEl.contains(active)) {
+        if (
+          active === first ||
+          onDialogHeader ||
+          !helpOverlayEl.contains(active)
+        ) {
           keyEvent.preventDefault();
           last.focus();
         }

@@ -253,7 +253,9 @@ describe('purgeOldEvents', () => {
     const removed = await purgeOldEvents(db, EVENTS_RETENTION_MS);
 
     expect(removed).toBe(7);
-    expect(prepare).toHaveBeenCalledWith('DELETE FROM events WHERE ts < ?');
+    expect(prepare).toHaveBeenCalledWith(
+      'DELETE FROM events WHERE rowid IN (SELECT rowid FROM events WHERE ts < ? LIMIT ?)',
+    );
     expect(bind).toHaveBeenCalledTimes(1);
     const cutoff = (bind.mock.calls[0]?.[0] ?? 0) as number;
     expect(cutoff).toBeGreaterThan(0);

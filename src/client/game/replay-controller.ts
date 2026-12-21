@@ -113,6 +113,7 @@ export interface ReplayController {
   onGameOverMessage: () => void;
   selectMatch: (direction: 'prev' | 'next') => void;
   toggleReplay: () => Promise<void>;
+  returnToSummary: () => void;
   exitReplay: () => void;
   togglePlay: () => void;
   stepReplay: (direction: 'start' | 'prev' | 'next' | 'end') => void;
@@ -242,6 +243,7 @@ export const createReplayController = (
       controlsSignal.value = {
         available: true,
         active: false,
+        canReturnToSummary: false,
         loading: false,
         playing: false,
         statusText:
@@ -278,6 +280,7 @@ export const createReplayController = (
     controlsSignal.value = {
       available: true,
       active: true,
+      canReturnToSummary: replaySourceKind === 'postgame',
       loading: false,
       playing: isPlaying(),
       statusText: appendOfficialBotReplayLabel(
@@ -539,6 +542,7 @@ export const createReplayController = (
       controlsSignal.value = {
         available: true,
         active: false,
+        canReturnToSummary: false,
         loading: true,
         playing: false,
         statusText: `Loading ${replaySelection.selectedGameId}...`,
@@ -579,6 +583,9 @@ export const createReplayController = (
       trackReplayOpened(timeline);
       applyReplayEntry(replayIndex);
       startPlay();
+    },
+    returnToSummary: () => {
+      closeActiveReplay(false);
     },
     exitReplay: () => {
       closeActiveReplay(true);

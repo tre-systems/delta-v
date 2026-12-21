@@ -1,5 +1,5 @@
 import { canAttack, getCombatStrength } from '../combat';
-import { SHIP_STATS } from '../constants';
+import { isUnlimited, SHIP_STATS } from '../constants';
 import {
   beginCombatPhase,
   processAstrogation,
@@ -11,7 +11,7 @@ import {
   skipOrdnance,
 } from '../engine/game-engine';
 import { type HexKey, hexAdd, hexDistance, hexKey, hexVecLength } from '../hex';
-import { findBaseHexes } from '../map-data';
+import { bodyHasGravity, findBaseHexes } from '../map-data';
 import { computeCourse, detectOrbit } from '../movement';
 import { deriveCapabilities } from '../scenario-capabilities';
 import type {
@@ -24,10 +24,12 @@ import type {
 import { maxBy, minBy } from '../util';
 import { aiCombat } from './combat';
 import {
+  compactShipMotionKey,
   estimateFuelForTravelDistance,
   estimateMovementCostToHex,
   estimateRemainingCheckpointTourCost,
   estimateTurnsToTargetLanding,
+  findNearestBase,
   findNearestRefuelBase,
   getHomeDefenseThreat,
   getInterceptContinuationPreference,
@@ -273,26 +275,24 @@ const resolvePreferredLandingTarget = (
   return map.bodies.find((body) => body.name === bodyName)?.center ?? null;
 };
 
+// The 12 unique length-2 hex thrust pairs (burn, overload) in the exact
+// first-occurrence order of the full 6x6 grid. All other pairs either
+// duplicate an earlier pair (commutativity) or produce length 0/1 thrust
+// strictly dominated by coasting or a 1-fuel burn.
+const UNIQUE_OVERLOAD_DIRECTIONS: Readonly<Record<number, readonly number[]>> =
+  {
+    0: [0, 1, 5],
+    1: [1, 2],
+    2: [2, 3],
+    3: [3, 4],
+    4: [4, 5],
+    5: [5],
+  };
+
 const scoreTargetLandingLookahead = (
-  ship: Ship,
-  course: ReturnType<typeof computeCourse>,
-  targetBody: string,
-  map: SolarSystemMap,
-  destroyedBases: HexKey[],
+  turnsToLanding: number | null,
   cfg: ReturnType<typeof resolveAIConfig>,
 ): number => {
-  const turnsToLanding =
-    course.outcome === 'landing'
-      ? course.landedAt === targetBody
-        ? 0
-        : null
-      : estimateTurnsToTargetLanding(
-          projectShipAfterCourse(ship, course),
-          targetBody,
-          map,
-          destroyedBases,
-        );
-
   if (turnsToLanding === null || turnsToLanding === 0) {
     return 0;
   }
@@ -309,45 +309,11 @@ const scoreTargetLandingLookahead = (
 };
 
 const scoreObjectiveRaceLine = (
-  ship: Ship,
-  course: ReturnType<typeof computeCourse>,
-  targetBody: string,
-  enemyShip: Ship | null,
-  enemyTargetBody: string,
-  map: SolarSystemMap,
-  destroyedBases: HexKey[],
+  currentLandingTurns: number | null,
+  nextLandingTurns: number | null,
+  enemyLandingTurns: number | null,
   cfg: ReturnType<typeof resolveAIConfig>,
 ): number => {
-  if (!targetBody || !enemyShip || !enemyTargetBody) {
-    return 0;
-  }
-
-  const currentLandingTurns = estimateTurnsToTargetLanding(
-    ship,
-    targetBody,
-    map,
-    destroyedBases,
-    3,
-  );
-  const nextLandingTurns =
-    course.outcome === 'landing'
-      ? course.landedAt === targetBody
-        ? 0
-        : null
-      : estimateTurnsToTargetLanding(
-          projectShipAfterCourse(ship, course),
-          targetBody,
-          map,
-          destroyedBases,
-          3,
-        );
-  const enemyLandingTurns = estimateTurnsToTargetLanding(
-    enemyShip,
-    enemyTargetBody,
-    map,
-    destroyedBases,
-    3,
-  );
   let score = 0;
   const nearFinish =
     currentLandingTurns === 1 ||
@@ -527,9 +493,16 @@ const hasInMapContinuation = (
   map: SolarSystemMap,
   destroyedBases: GameState['destroyedBases'],
   depth: number,
+  memo: Map<string, boolean>,
 ): boolean => {
   if (depth <= 0) {
     return true;
+  }
+
+  const key = `${compactShipMotionKey(ship)}|${depth}`;
+  const cached = memo.get(key);
+  if (cached !== undefined) {
+    return cached;
   }
 
   const directions = [null, 0, 1, 2, 3, 4, 5] as const;
@@ -546,6 +519,7 @@ const hasInMapContinuation = (
     }
 
     if (course.outcome === 'landing') {
+      memo.set(key, true);
       return true;
     }
 
@@ -555,11 +529,15 @@ const hasInMapContinuation = (
 
     const projectedShip = projectShipAfterCourse(ship, course);
 
-    if (hasInMapContinuation(projectedShip, map, destroyedBases, depth - 1)) {
+    if (
+      hasInMapContinuation(projectedShip, map, destroyedBases, depth - 1, memo)
+    ) {
+      memo.set(key, true);
       return true;
     }
   }
 
+  memo.set(key, false);
   return false;
 };
 
@@ -569,6 +547,7 @@ const scoreBoundedMapContinuation = (
   map: SolarSystemMap,
   destroyedBases: GameState['destroyedBases'],
   cfg: ReturnType<typeof resolveAIConfig>,
+  memo: Map<string, boolean>,
 ): number => {
   if (course.outcome === 'landing') {
     return 0;
@@ -585,6 +564,7 @@ const scoreBoundedMapContinuation = (
     map,
     destroyedBases,
     BOUNDED_MAP_CONTINUATION_DEPTH,
+    memo,
   )
     ? 0
     : -cfg.navTargetLandingBonus * cfg.multiplier * 3;
@@ -960,9 +940,13 @@ const getPassengerEmergencyEscortOrders = (
   );
   const carrierBurns = [0, 1, 2, 3, 4, 5] as const;
   const escortBurns = [null, 0, 1, 2, 3, 4, 5] as const;
-  let bestScore = -Infinity;
-  let bestCarrierOrder: AstrogationOrder | null = null;
-  let bestEscortOrder: AstrogationOrder | null = null;
+  const combatEnabled = deriveCapabilities(state.scenarioRules).combatEnabled;
+  const escortStats = SHIP_STATS[escort.type];
+  const candidatePairs: Array<{
+    carrierOrder: AstrogationOrder;
+    escortOrder: AstrogationOrder;
+    heuristicScore: number;
+  }> = [];
 
   for (const carrierBurn of carrierBurns) {
     const carrierCourse = computeCourse(primaryCarrier, carrierBurn, map, {
@@ -977,17 +961,52 @@ const getPassengerEmergencyEscortOrders = (
       primaryCarrier,
       carrierCourse,
     );
+    const disabledDriftCourse =
+      carrierCourse.outcome === 'normal' &&
+      carrierCourse.enteredGravityEffects.length > 0
+        ? computeCourse(
+            {
+              ...primaryCarrier,
+              position: carrierCourse.destination,
+              velocity: carrierCourse.newVelocity,
+              pendingGravityEffects: carrierCourse.enteredGravityEffects,
+              damage: { ...primaryCarrier.damage, disabledTurns: 1 },
+            },
+            null,
+            map,
+            { destroyedBases: state.destroyedBases },
+          )
+        : null;
+    const disabledDriftCrashPenalty =
+      disabledDriftCourse?.outcome === 'crash' ? -1_400 : 0;
+    const carrierBaseScore =
+      scoreCourse({
+        ship: primaryCarrier,
+        course: carrierCourse,
+        targetHex,
+        targetBody,
+        escapeWins,
+        escapeEdge: state.scenarioRules.escapeEdge ?? 'any',
+        enemyShips,
+        cfg,
+        map,
+        isRace: false,
+        enemyEscaping,
+        enemyHasPassengerObjective,
+        shipIndex: 0,
+      }) +
+      scorePassengerCarrierEvasion(primaryCarrier, carrierCourse, enemyShips) +
+      disabledDriftCrashPenalty;
 
     for (const escortBurn of escortBurns) {
-      const escortStats = SHIP_STATS[escort.type];
-      const escortOverloads =
+      const escortOverloads: readonly (number | null)[] =
         escortBurn != null &&
         difficulty !== 'easy' &&
         escortStats?.canOverload &&
         escort.fuel >= 2 &&
         !escort.overloadUsed &&
-        deriveCapabilities(state.scenarioRules).combatEnabled
-          ? [null, 0, 1, 2, 3, 4, 5]
+        combatEnabled
+          ? [null, ...(UNIQUE_OVERLOAD_DIRECTIONS[escortBurn] ?? [])]
           : [null];
 
       for (const escortOverload of escortOverloads) {
@@ -1004,45 +1023,8 @@ const getPassengerEmergencyEscortOrders = (
           carrierCourse.destination,
           escortCourse.destination,
         );
-        const disabledDriftCourse =
-          carrierCourse.outcome === 'normal' &&
-          carrierCourse.enteredGravityEffects.length > 0
-            ? computeCourse(
-                {
-                  ...primaryCarrier,
-                  position: carrierCourse.destination,
-                  velocity: carrierCourse.newVelocity,
-                  pendingGravityEffects: carrierCourse.enteredGravityEffects,
-                  damage: { ...primaryCarrier.damage, disabledTurns: 1 },
-                },
-                null,
-                map,
-                { destroyedBases: state.destroyedBases },
-              )
-            : null;
-        const disabledDriftCrashPenalty =
-          disabledDriftCourse?.outcome === 'crash' ? -1_400 : 0;
-        const score =
-          scoreCourse({
-            ship: primaryCarrier,
-            course: carrierCourse,
-            targetHex,
-            targetBody,
-            escapeWins,
-            escapeEdge: state.scenarioRules.escapeEdge ?? 'any',
-            enemyShips,
-            cfg,
-            map,
-            isRace: false,
-            enemyEscaping,
-            enemyHasPassengerObjective,
-            shipIndex: 0,
-          }) +
-          scorePassengerCarrierEvasion(
-            primaryCarrier,
-            carrierCourse,
-            enemyShips,
-          ) +
+        const heuristicScore =
+          carrierBaseScore +
           scoreCourse({
             ship: escort,
             course: escortCourse,
@@ -1064,35 +1046,44 @@ const getPassengerEmergencyEscortOrders = (
             projectedCarrier,
             enemyShips,
           ) +
-          disabledDriftCrashPenalty +
-          (spacing === 0 ? 220 : spacing === 1 ? 40 : -spacing * 30) +
-          evaluateCandidateOutcome(
-            {
-              shipId: primaryCarrier.id,
-              burn: carrierBurn,
-              overload: null,
-            },
-            {
-              shipId: escort.id,
-              burn: escortBurn,
-              overload: escortOverload,
-            },
-          );
+          (spacing === 0 ? 220 : spacing === 1 ? 40 : -spacing * 30);
 
-        if (score > bestScore) {
-          bestScore = score;
-          bestCarrierOrder = {
+        candidatePairs.push({
+          carrierOrder: {
             shipId: primaryCarrier.id,
             burn: carrierBurn,
             overload: null,
-          };
-          bestEscortOrder = {
+          },
+          escortOrder: {
             shipId: escort.id,
             burn: escortBurn,
             overload: escortOverload,
-          };
-        }
+          },
+          heuristicScore,
+        });
       }
+    }
+  }
+
+  // Prune to top-K heuristic carrier×escort pairs before running the full
+  // 2-turn lookahead simulation so worst-case turn latency stays bounded.
+  const MAX_EMERGENCY_ESCORT_SIMULATIONS = 10;
+  candidatePairs.sort((a, b) => b.heuristicScore - a.heuristicScore);
+  const topPairs = candidatePairs.slice(0, MAX_EMERGENCY_ESCORT_SIMULATIONS);
+
+  let bestScore = -Infinity;
+  let bestCarrierOrder: AstrogationOrder | null = null;
+  let bestEscortOrder: AstrogationOrder | null = null;
+
+  for (const pair of topPairs) {
+    const score =
+      pair.heuristicScore +
+      evaluateCandidateOutcome(pair.carrierOrder, pair.escortOrder);
+
+    if (score > bestScore) {
+      bestScore = score;
+      bestCarrierOrder = pair.carrierOrder;
+      bestEscortOrder = pair.escortOrder;
     }
   }
 
@@ -1161,6 +1152,18 @@ export const aiAstrogation = (
       canAttack(ship),
   );
   const enemyCombatShips = enemyShips.filter(canAttack);
+  const enemyOrdnanceHazardHexes =
+    difficulty !== 'easy'
+      ? state.ordnance
+          .filter(
+            (ord) => ord.owner !== playerId && ord.lifecycle !== 'destroyed',
+          )
+          .map((ord) => ({
+            type: ord.type,
+            current: ord.position,
+            next: hexAdd(ord.position, ord.velocity),
+          }))
+      : [];
   const objectiveRaceOpponent =
     !caps.isCheckpointRace &&
     !caps.targetWinRequiresPassengers &&
@@ -1230,12 +1233,7 @@ export const aiAstrogation = (
     if (ship.lifecycle === 'destroyed') continue;
     if (ship.baseStatus === 'emplaced') continue;
 
-    if (ship.control === 'captured') {
-      orders.push({
-        shipId: ship.id,
-        burn: null,
-        overload: null,
-      });
+    if (ship.control === 'surrendered') {
       continue;
     }
 
@@ -1312,6 +1310,21 @@ export const aiAstrogation = (
       );
     }
 
+    // Captured fugitive ships in escape scenarios fly back to the nearest
+    // Enforcer base to land for a decisive Enforcer victory!
+    if (
+      caps.hiddenIdentityInspection &&
+      ship.control === 'captured' &&
+      player.bases.length > 0
+    ) {
+      const returnBase = findNearestBase(ship.position, player.bases, map);
+      if (returnBase) {
+        shipTargetHex = returnBase;
+        shipTargetBody =
+          map.hexes.get(hexKey(returnBase))?.base?.bodyName ?? '';
+      }
+    }
+
     const postCarrierLossTargetPlan = passengerEscortMission
       ? choosePassengerPostCarrierLossTargetPlan(
           state,
@@ -1367,7 +1380,20 @@ export const aiAstrogation = (
       if (shipTargetHex && ship.lifecycle !== 'landed') {
         const distToTarget = hexDistance(ship.position, shipTargetHex);
         const speed = hexVecLength(ship.velocity);
-        const fuelForTrip = estimateFuelForTravelDistance(distToTarget, speed);
+        // Measure velocity moving away from target plus braking reserve for
+        // speed >= 2. Treating speed 0 and speed 1 identically (0 reserve)
+        // prevents burning from speed 0 to speed 1 toward the checkpoint from
+        // inflating fuelForTrip and flipping seekingFuel on and off.
+        const velAwayFromTarget = Math.max(
+          0,
+          hexDistance(hexAdd(ship.position, ship.velocity), shipTargetHex) -
+            distToTarget,
+        );
+        const brakingReserve = speed >= 2 ? speed : 0;
+        const fuelForTrip = estimateFuelForTravelDistance(
+          distToTarget,
+          Math.max(velAwayFromTarget, brakingReserve),
+        );
         const targetHasRefuelBase =
           nextBody === player.homeBody || caps.sharedBases.includes(nextBody);
         if (targetHasRefuelBase && ship.fuel <= fuelForTrip + 2) {
@@ -1452,6 +1478,62 @@ export const aiAstrogation = (
       }
     }
 
+    // Low-fuel refuel retreats in combat scenarios so warships don't fly dry
+    // and drift off-map / stall. Skip ships that have unlimited fuel (Torch),
+    // are landed, are carrying passengers, or are already close to winning on
+    // their target body.
+    if (
+      !checkpoints &&
+      !escapeWins &&
+      !passengerEscortMission &&
+      !seekingFuel &&
+      ship.lifecycle !== 'landed' &&
+      ship.control === 'own' &&
+      !isUnlimited(ship.fuel) &&
+      ship.fuel > 0 &&
+      ship.fuel <= 5 &&
+      player.bases.length > 0 &&
+      (ship.passengersAboard ?? 0) === 0
+    ) {
+      const closeToObjectiveWin =
+        shipTargetHex != null &&
+        shipTargetBody !== '' &&
+        hexDistance(ship.position, shipTargetHex) <= ship.fuel + 2;
+      const inCloseCombat = enemyShips.some(
+        (enemy) =>
+          canAttack(enemy) && hexDistance(ship.position, enemy.position) <= 3,
+      );
+      if (!closeToObjectiveWin && (ship.fuel <= 3 || !inCloseCombat)) {
+        const refuelPlan = chooseReachableRefuelTargetPlan(
+          state,
+          ship,
+          player.bases,
+          caps.sharedBases,
+          map,
+          shipTargetHex ?? ship.position,
+          ship.fuel + 1,
+          1,
+        );
+        if (refuelPlan) {
+          tracedAstrogationPlan =
+            traceAstrogationPlan(tracePlan, ship.id, refuelPlan) ||
+            tracedAstrogationPlan;
+          shipTargetHex = refuelPlan.chosen.action.targetHex;
+          shipTargetBody = refuelPlan.chosen.action.targetBody;
+          seekingFuel = refuelPlan.chosen.action.seekingFuel;
+        }
+      }
+    }
+
+    const allCheckpointsVisited = checkpoints
+      ? checkpoints.every((body) => player.visitedBodies?.includes(body))
+      : false;
+    const needsLandingAtTarget =
+      !checkpoints ||
+      seekingFuel ||
+      allCheckpointsVisited ||
+      (shipTargetBody !== '' && !bodyHasGravity(shipTargetBody, map));
+
     let bestBurn: number | null = null;
     let bestOverload: number | null = null;
     let bestLand = false;
@@ -1478,7 +1560,8 @@ export const aiAstrogation = (
       !!checkpoints ||
       shipTargetHex != null ||
       passengerEscortMission ||
-      interceptingEnemy;
+      interceptingEnemy ||
+      escapeWins;
     const canOverload =
       difficulty !== 'easy' &&
       stats?.canOverload &&
@@ -1514,10 +1597,12 @@ export const aiAstrogation = (
         ? directions.flatMap((direction) => [
             { burn: direction, overload: null },
             ...(canOverload
-              ? directions.map((overload) => ({
-                  burn: direction,
-                  overload: overload as number | null,
-                }))
+              ? (UNIQUE_OVERLOAD_DIRECTIONS[direction] ?? []).map(
+                  (overload) => ({
+                    burn: direction,
+                    overload: overload as number | null,
+                  }),
+                )
               : []),
           ])
         : []),
@@ -1534,7 +1619,76 @@ export const aiAstrogation = (
       ...(inOrbit ? [{ burn: 0, overload: null, land: true }] : []),
     ];
     let bestWeakGrav: Record<string, boolean> | undefined;
+    // Max-survival fallback: if every burn triggers a future drift-crash
+    // lookahead rejection, never default to coasting into an immediate crash —
+    // pick the non-crashing option that survives the most turns.
+    let fallbackBurn: number | null = null;
+    let fallbackOverload: number | null = null;
+    let fallbackSurvivalTurns = -1;
+    let fallbackScore = -Infinity;
     const scalarCandidates: ScalarAstrogationCandidateInput[] = [];
+    const inMapContinuationMemo = new Map<string, boolean>();
+    const landingTurnsCache = new Map<string, number | null>();
+    const getCachedLandingTurns = (
+      candidateShip: Ship,
+      candidateCourse: ReturnType<typeof computeCourse>,
+      body: string,
+      maxAdditionalTurns: number,
+    ): number | null => {
+      if (candidateCourse.outcome === 'landing') {
+        return candidateCourse.landedAt === body ? 0 : null;
+      }
+      const projected = projectShipAfterCourse(candidateShip, candidateCourse);
+      const cacheKey = `${compactShipMotionKey(projected)}|${body}|${maxAdditionalTurns}`;
+      if (landingTurnsCache.has(cacheKey)) {
+        return landingTurnsCache.get(cacheKey) ?? null;
+      }
+      // If we already solved depth 3 for this exact projected state, reuse it for depth 2.
+      if (maxAdditionalTurns === 2) {
+        const depth3Key = `${compactShipMotionKey(projected)}|${body}|3`;
+        if (landingTurnsCache.has(depth3Key)) {
+          const depth3 = landingTurnsCache.get(depth3Key) ?? null;
+          const result = depth3 !== null && depth3 <= 2 ? depth3 : null;
+          landingTurnsCache.set(cacheKey, result);
+          return result;
+        }
+      }
+      const result = estimateTurnsToTargetLanding(
+        projected,
+        body,
+        map,
+        state.destroyedBases,
+        maxAdditionalTurns,
+      );
+      landingTurnsCache.set(cacheKey, result);
+      return result;
+    };
+    const useObjectiveRaceLine =
+      difficulty !== 'easy' &&
+      objectiveRaceOpponent != null &&
+      objectiveRaceOpponentTargetBody !== '' &&
+      ship.id === myCombatShips[0]?.id &&
+      shipTargetBody !== '' &&
+      !seekingFuel;
+    const objectiveRaceCurrentLandingTurns = useObjectiveRaceLine
+      ? estimateTurnsToTargetLanding(
+          ship,
+          shipTargetBody,
+          map,
+          state.destroyedBases,
+          3,
+        )
+      : null;
+    const objectiveRaceEnemyLandingTurns =
+      useObjectiveRaceLine && objectiveRaceOpponent != null
+        ? estimateTurnsToTargetLanding(
+            objectiveRaceOpponent,
+            objectiveRaceOpponentTargetBody,
+            map,
+            state.destroyedBases,
+            3,
+          )
+        : null;
 
     for (const opt of options) {
       const courseOpts = {
@@ -1557,46 +1711,77 @@ export const aiAstrogation = (
         });
 
         if (driftCourse.outcome === 'crash') {
-          if (!allowsCorrectiveBurnLookahead) {
-            continue;
-          }
-          if (fuelAfterCourse <= 0) continue;
-
+          let survivalTurns = 1;
           let canSurvive = false;
-          for (let d2 = 0; d2 < 6; d2++) {
-            const escapeResult = computeCourse(simShip, d2, map, {
-              destroyedBases: state.destroyedBases,
-            });
 
-            if (escapeResult.outcome === 'crash') continue;
-
-            if (escapeResult.outcome !== 'landing' && fuelAfterCourse > 1) {
-              const sim2 = projectShipAfterCourse(simShip, escapeResult);
-              const drift2 = computeCourse(sim2, null, map, {
+          if (allowsCorrectiveBurnLookahead && fuelAfterCourse > 0) {
+            for (let d2 = 0; d2 < 6; d2++) {
+              const escapeResult = computeCourse(simShip, d2, map, {
                 destroyedBases: state.destroyedBases,
               });
 
-              if (drift2.outcome === 'crash') {
-                let canSurvive2 = false;
-                for (let d3 = 0; d3 < 6; d3++) {
-                  const esc2 = computeCourse(sim2, d3, map, {
-                    destroyedBases: state.destroyedBases,
-                  });
+              if (escapeResult.outcome === 'crash') continue;
+              survivalTurns = Math.max(survivalTurns, 2);
 
-                  if (esc2.outcome !== 'crash') {
-                    canSurvive2 = true;
-                    break;
+              if (escapeResult.outcome !== 'landing' && fuelAfterCourse > 1) {
+                const sim2 = projectShipAfterCourse(simShip, escapeResult);
+                const drift2 = computeCourse(sim2, null, map, {
+                  destroyedBases: state.destroyedBases,
+                });
+
+                if (drift2.outcome === 'crash') {
+                  let canSurvive2 = false;
+                  for (let d3 = 0; d3 < 6; d3++) {
+                    const esc2 = computeCourse(sim2, d3, map, {
+                      destroyedBases: state.destroyedBases,
+                    });
+
+                    if (esc2.outcome !== 'crash') {
+                      canSurvive2 = true;
+                      break;
+                    }
                   }
-                }
 
-                if (!canSurvive2) continue;
+                  if (!canSurvive2) continue;
+                }
               }
+              survivalTurns = 3;
+              canSurvive = true;
+              break;
             }
-            canSurvive = true;
-            break;
           }
 
-          if (!canSurvive) continue;
+          if (!canSurvive) {
+            const candidateFallbackScore = scoreCourse({
+              ship,
+              course,
+              targetHex: shipTargetHex,
+              targetBody: shipTargetBody,
+              escapeWins,
+              escapeEdge: caps.escapeEdge,
+              enemyShips,
+              cfg,
+              map,
+              isRace: !!checkpoints,
+              needsLanding: needsLandingAtTarget,
+              enemyEscaping,
+              enemyHasPassengerObjective,
+              enemyHasTargetObjective,
+              hiddenIdentityInspection: caps.hiddenIdentityInspection,
+              shipIndex: shipIdx,
+            });
+            if (
+              survivalTurns > fallbackSurvivalTurns ||
+              (survivalTurns === fallbackSurvivalTurns &&
+                candidateFallbackScore > fallbackScore)
+            ) {
+              fallbackSurvivalTurns = survivalTurns;
+              fallbackScore = candidateFallbackScore;
+              fallbackBurn = opt.burn;
+              fallbackOverload = opt.overload;
+            }
+            continue;
+          }
           gravityRiskPenalty = interceptingEnemy ? 0 : cfg.gravityRiskPenalty;
         }
       }
@@ -1613,9 +1798,11 @@ export const aiAstrogation = (
           cfg,
           map,
           isRace: !!checkpoints,
+          needsLanding: needsLandingAtTarget,
           enemyEscaping,
           enemyHasPassengerObjective,
           enemyHasTargetObjective,
+          hiddenIdentityInspection: caps.hiddenIdentityInspection,
           shipIndex: shipIdx,
         }) + gravityRiskPenalty;
 
@@ -1713,10 +1900,18 @@ export const aiAstrogation = (
         const newDist = hexDistance(course.destination, shipTargetHex);
         const currentSpeed = hexVecLength(ship.velocity);
         const newSpeed = hexVecLength(course.newVelocity);
+        // Treat speed 0 and speed 1 identically in fuel-margin delta so
+        // braking from speed 1 to speed 0 never outscores moving toward the
+        // refuel base at speed 1 (breaks speed-0 <-> speed-1 oscillation).
         const currentFuelMargin =
-          ship.fuel - estimateFuelForTravelDistance(currentDist, currentSpeed);
+          ship.fuel -
+          estimateFuelForTravelDistance(
+            currentDist,
+            currentSpeed >= 2 ? currentSpeed : 0,
+          );
         const newFuelMargin =
-          fuelAfterCourse - estimateFuelForTravelDistance(newDist, newSpeed);
+          fuelAfterCourse -
+          estimateFuelForTravelDistance(newDist, newSpeed >= 2 ? newSpeed : 0);
 
         score += (newFuelMargin - currentFuelMargin) * 70;
         score += (currentDist - newDist) * 45;
@@ -1726,7 +1921,19 @@ export const aiAstrogation = (
         }
 
         if (newDist <= 2 && course.outcome !== 'landing') {
-          score -= newSpeed * 110;
+          if (newSpeed > 1) {
+            score -= (newSpeed - 1) * 110;
+          } else if (newDist === 0 && newSpeed <= 1) {
+            // Only reward entering the refuel base hex when the ship will
+            // actually be landable next turn (stationary or in orbit), never
+            // when diving radially into the planet's gravity well.
+            const canLandNextTurn =
+              newSpeed === 0 ||
+              detectOrbit(projectShipAfterCourse(ship, course), map) != null;
+            if (canLandNextTurn) {
+              score += cfg.navImminentLandingBonus;
+            }
+          }
         }
       }
 
@@ -1762,6 +1969,7 @@ export const aiAstrogation = (
           map,
           state.destroyedBases,
           cfg,
+          inMapContinuationMemo,
         );
         score += scoreCheckpointRammingAvoidance(course, enemyShips, cfg);
       }
@@ -1779,10 +1987,32 @@ export const aiAstrogation = (
           map,
           state.destroyedBases,
           cfg,
+          inMapContinuationMemo,
         );
       }
 
+      const needsObjectiveRaceNextTurns =
+        useObjectiveRaceLine &&
+        (opt.overload !== null ||
+          objectiveRaceCurrentLandingTurns !== null ||
+          objectiveRaceEnemyLandingTurns !== null ||
+          course.outcome === 'landing');
+      const objectiveRaceDepth =
+        objectiveRaceCurrentLandingTurns === null &&
+        objectiveRaceEnemyLandingTurns === null
+          ? 2
+          : 3;
+      const objectiveRaceNextLandingTurns = needsObjectiveRaceNextTurns
+        ? getCachedLandingTurns(
+            ship,
+            course,
+            shipTargetBody,
+            objectiveRaceDepth,
+          )
+        : null;
+
       if (
+        difficulty !== 'easy' &&
         shipTargetBody &&
         !checkpoints &&
         !passengerEscortMission &&
@@ -1790,30 +2020,20 @@ export const aiAstrogation = (
         shipTargetHex != null &&
         hexDistance(ship.position, shipTargetHex) <= 6
       ) {
-        score += scoreTargetLandingLookahead(
-          ship,
-          course,
-          shipTargetBody,
-          map,
-          state.destroyedBases,
-          cfg,
-        );
+        const lookaheadTurns = needsObjectiveRaceNextTurns
+          ? objectiveRaceNextLandingTurns !== null &&
+            objectiveRaceNextLandingTurns <= 2
+            ? objectiveRaceNextLandingTurns
+            : null
+          : getCachedLandingTurns(ship, course, shipTargetBody, 2);
+        score += scoreTargetLandingLookahead(lookaheadTurns, cfg);
       }
 
-      if (
-        objectiveRaceOpponent != null &&
-        ship.id === myCombatShips[0]?.id &&
-        shipTargetBody &&
-        !seekingFuel
-      ) {
+      if (needsObjectiveRaceNextTurns) {
         score += scoreObjectiveRaceLine(
-          ship,
-          course,
-          shipTargetBody,
-          objectiveRaceOpponent,
-          objectiveRaceOpponentTargetBody,
-          map,
-          state.destroyedBases,
+          objectiveRaceCurrentLandingTurns,
+          objectiveRaceNextLandingTurns,
+          objectiveRaceEnemyLandingTurns,
           cfg,
         );
       }
@@ -1947,9 +2167,11 @@ export const aiAstrogation = (
             cfg,
             map,
             isRace: !!checkpoints,
+            needsLanding: needsLandingAtTarget,
             enemyEscaping,
             enemyHasPassengerObjective,
             enemyHasTargetObjective,
+            hiddenIdentityInspection: caps.hiddenIdentityInspection,
             shipIndex: shipIdx,
           });
           const altDefenseScore =
@@ -1971,11 +2193,7 @@ export const aiAstrogation = (
             shipTargetHex != null &&
             hexDistance(ship.position, shipTargetHex) <= 6
               ? scoreTargetLandingLookahead(
-                  ship,
-                  altCourse,
-                  shipTargetBody,
-                  map,
-                  state.destroyedBases,
+                  getCachedLandingTurns(ship, altCourse, shipTargetBody, 2),
                   cfg,
                 )
               : 0;
@@ -2001,6 +2219,36 @@ export const aiAstrogation = (
         : { bonus: 0, tiebreak: -Infinity };
 
       score += interceptPreference.bonus;
+
+      // Dodge incoming enemy torpedoes, nukes, and mines on Hard (and lightly
+      // on Normal). Easy ignores ordnance trajectories.
+      if (enemyOrdnanceHazardHexes.length > 0 && course.outcome !== 'landing') {
+        const dodgeScale = difficulty === 'hard' ? 1.0 : 0.35;
+        for (const hazard of enemyOrdnanceHazardHexes) {
+          const basePenalty = hazard.type === 'nuke' ? 420 : 280;
+          const destHitCurrent = hexDistance(
+            course.destination,
+            hazard.current,
+          );
+          const destHitNext = hexDistance(course.destination, hazard.next);
+          if (destHitNext === 0 || destHitCurrent === 0) {
+            score -= basePenalty * dodgeScale;
+          } else if (
+            hazard.type === 'nuke' &&
+            (destHitNext === 1 || destHitCurrent === 1)
+          ) {
+            score -= basePenalty * 0.55 * dodgeScale;
+          } else if (
+            course.path.some(
+              (hex) =>
+                hexDistance(hex, hazard.current) === 0 ||
+                hexDistance(hex, hazard.next) === 0,
+            )
+          ) {
+            score -= basePenalty * 0.75 * dodgeScale;
+          }
+        }
+      }
       const interceptTiebreak = interceptPreference.tiebreak;
       scalarCandidates.push({
         type: 'astrogationOrder',
@@ -2029,6 +2277,11 @@ export const aiAstrogation = (
       }
     }
 
+    if (bestScore === -Infinity && fallbackSurvivalTurns >= 1) {
+      bestBurn = fallbackBurn;
+      bestOverload = fallbackOverload;
+    }
+
     const allowEasyRandomBurn =
       cfg.easyRandomBurnProbability > 0 && state.turnNumber > 1;
 
@@ -2037,14 +2290,18 @@ export const aiAstrogation = (
       rng() < cfg.easyRandomBurnProbability &&
       canBurnFuel
     ) {
-      const randomDir = Math.floor(rng() * 6);
-      const course = computeCourse(ship, randomDir, map, {
-        destroyedBases: state.destroyedBases,
-      });
-
-      if (course.outcome !== 'crash') {
-        bestBurn = randomDir;
+      // Pick a suboptimal safe course (already verified non-crashing with
+      // 1-turn drift survival) instead of a blind random direction into
+      // planets or Sol.
+      const safeNonOverload = scalarCandidates
+        .filter((c) => c.overload === null && !c.land)
+        .sort((a, b) => b.score - a.score);
+      const suboptimalSafe = safeNonOverload.slice(1);
+      if (suboptimalSafe.length > 0) {
+        const pick = suboptimalSafe[Math.floor(rng() * suboptimalSafe.length)];
+        bestBurn = pick.burn;
         bestOverload = null;
+        bestLand = false;
       }
     }
 
@@ -2109,9 +2366,45 @@ export const aiAstrogation = (
       );
 
       if (plan?.firstBurn !== null && plan?.firstBurn !== undefined) {
-        bestBurn = plan.firstBurn;
-        bestOverload = null;
-        bestWeakGrav = undefined;
+        // Verify the short-horizon burn survives 1-turn lookahead (either
+        // coasting or a corrective burn next turn avoids crashing) so we
+        // never plunge radially into a planet surface like Venus or Sol.
+        const plannedCourse = computeCourse(ship, plan.firstBurn, map, {
+          destroyedBases: state.destroyedBases,
+        });
+        let plannedSafe = plannedCourse.outcome !== 'crash';
+        if (plannedSafe && plannedCourse.outcome !== 'landing') {
+          const nextSim = projectShipAfterCourse(ship, plannedCourse);
+          const nextDrift = computeCourse(nextSim, null, map, {
+            destroyedBases: state.destroyedBases,
+          });
+          if (nextDrift.outcome === 'crash') {
+            plannedSafe =
+              nextSim.fuel > 0 &&
+              directions.some(
+                (d2) =>
+                  computeCourse(nextSim, d2, map, {
+                    destroyedBases: state.destroyedBases,
+                  }).outcome !== 'crash',
+              );
+          }
+        }
+        if (plannedSafe) {
+          bestBurn = plan.firstBurn;
+          bestOverload = null;
+          bestWeakGrav = undefined;
+        } else {
+          // Fall back to the highest-scoring non-null burn already verified
+          // by the main lookahead loop.
+          const bestSafeMove = scalarCandidates
+            .filter((c) => c.burn !== null && c.overload === null && !c.land)
+            .sort((a, b) => b.score - a.score)[0];
+          if (bestSafeMove) {
+            bestBurn = bestSafeMove.burn;
+            bestOverload = null;
+            bestWeakGrav = undefined;
+          }
+        }
       }
     }
 

@@ -199,9 +199,14 @@ const bindMainBrowserEvents = (deps: BrowserBindingDeps): (() => void) =>
       deriveKeyboardAction(
         buildKeyboardShortcutContext(
           deps,
-          event.target instanceof HTMLInputElement,
+          event.target instanceof HTMLInputElement ||
+            event.target instanceof HTMLTextAreaElement ||
+            event.target instanceof HTMLSelectElement ||
+            (event.target instanceof HTMLElement &&
+              (event.target.isContentEditable ||
+                event.target.hasAttribute('contenteditable'))),
         ),
-        { key: event.key, shiftKey: event.shiftKey },
+        { key: event.key, code: event.code, shiftKey: event.shiftKey },
       ),
     onKeyboardAction: (action) => deps.onKeyboardAction(action),
     getGamepadShortcut: (control) => ({
@@ -232,7 +237,7 @@ export const autoJoinFromUrl = (
   joinGame: (code: string, playerToken: string | null) => void,
   spectateGame: (code: string) => void,
   viewArchivedReplay: (code: string, gameId: string) => void,
-  resumeLocalGame: () => boolean,
+  _resumeLocalGame: (() => boolean) | undefined,
   setMenuState: () => void,
 ): void => {
   const urlParams = new URLSearchParams(window.location.search);
@@ -257,9 +262,8 @@ export const autoJoinFromUrl = (
     }
     return;
   }
-  if (resumeLocalGame()) {
-    return;
-  }
+  // Always land on the home menu on `/` instead of silently auto-resuming
+  // a saved local match; the menu displays an explicit "Resume Match" banner.
   history.replaceState(null, '', '/');
   setMenuState();
 };
@@ -297,7 +301,7 @@ type SetupClientRuntimeInput = {
   interactions: RuntimeInteractions;
   updateTooltip: (x: number, y: number) => void;
   onUpdateSoundButton: () => void;
-  resumeLocalGame: () => boolean;
+  resumeLocalGame?: () => boolean;
   setMenuState: () => void;
 };
 
@@ -340,6 +344,25 @@ export const setupClientRuntime = ({
     showToast: (message, type) => interactions.showToast(message, type),
   });
 
+  const zoomInBtn = document.getElementById('zoomInBtn');
+  const zoomOutBtn = document.getElementById('zoomOutBtn');
+  const onZoomIn = () => {
+    renderer.camera.zoomAt(
+      canvas.clientWidth / 2,
+      canvas.clientHeight / 2,
+      1.25,
+    );
+  };
+  const onZoomOut = () => {
+    renderer.camera.zoomAt(
+      canvas.clientWidth / 2,
+      canvas.clientHeight / 2,
+      0.8,
+    );
+  };
+  zoomInBtn?.addEventListener('click', onZoomIn);
+  zoomOutBtn?.addEventListener('click', onZoomOut);
+
   initAudio();
   renderer.start();
   autoJoinFromUrl(
@@ -354,6 +377,8 @@ export const setupClientRuntime = ({
   );
 
   return () => {
+    zoomInBtn?.removeEventListener('click', onZoomIn);
+    zoomOutBtn?.removeEventListener('click', onZoomOut);
     disposeBrowserEvents();
   };
 };

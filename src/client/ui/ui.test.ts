@@ -221,6 +221,7 @@ describe('UIManager', () => {
   });
 
   it('routes static button clicks through onEvent', () => {
+    localStorage.clear();
     const ui = createTestUIManager();
     const events: unknown[] = [];
     ui.onEvent = (e) => events.push(e);
@@ -236,7 +237,7 @@ describe('UIManager', () => {
       { type: 'confirm' },
       { type: 'skipOrdnanceShip' },
       { type: 'undo' },
-      { type: 'startSinglePlayer', scenario: 'duel', difficulty: 'easy' },
+      { type: 'startSinglePlayer', scenario: 'duel', difficulty: 'normal' },
       { type: 'rematch' },
       { type: 'toggleReplay' },
     ]);

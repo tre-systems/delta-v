@@ -1,8 +1,9 @@
-import type { GameId } from '../../ids';
-import type { SolarSystemMap } from '../../types';
+import type { GameId, ShipId } from '../../ids';
+import type { PlayerId, SolarSystemMap } from '../../types';
 import type { GameState, Result } from '../../types/domain';
 import type { EngineEvent, EventEnvelope } from '../engine-events';
 import { applyDetection } from '../post-movement';
+import { applyEscapeMoralVictory } from '../victory';
 import { projectConflictEvent } from './conflict';
 import { projectLifecycleEvent } from './lifecycle';
 import { projectShipEvent } from './ships';
@@ -75,13 +76,46 @@ type ConflictEvent = Extract<
 >;
 
 // `detected` is not stored on events; the live engine runs `applyDetection`
-// only after movement resolution. Recompute on the same boundaries so
-// multiplayer DO state matches broadcasts (avoid combat rejecting valid targets).
+// at the end of every movement resolution. Recompute at each movement-resolution
+// boundary so multi-turn streams preserve once-detected ships and match live.
 const DETECTION_RECOMPUTE_AFTER: ReadonlySet<EngineEvent['type']> = new Set([
   'shipMoved',
   'shipLanded',
   'shipCrashed',
 ]);
+
+const MOVEMENT_RESOLUTION_EVENTS: ReadonlySet<EngineEvent['type']> = new Set([
+  'shipMoved',
+  'shipLanded',
+  'shipCrashed',
+  'shipDestroyed',
+  'checkpointVisited',
+  'shipResupplied',
+  'identityRevealed',
+  'shipCaptured',
+  'ramming',
+  'ordnanceMoved',
+  'ordnanceDetonated',
+  'ordnanceDestroyed',
+  'ordnanceExpired',
+  'baseDestroyed',
+  'asteroidDestroyed',
+]);
+
+const MORAL_VICTORY_TRIGGER_EVENTS: ReadonlySet<EngineEvent['type']> = new Set([
+  'combatAttack',
+  'ramming',
+  'ordnanceDetonated',
+  'shipCrashed',
+  'shipDestroyed',
+]);
+
+const isShipLoopEvent = (event: EngineEvent): boolean =>
+  event.type === 'shipMoved' ||
+  event.type === 'shipLanded' ||
+  event.type === 'shipCrashed' ||
+  (event.type === 'shipResupplied' && event.source === 'base') ||
+  (event.type === 'shipDestroyed' && event.cause === 'crash');
 
 const projectLifecycle: ProjectEventHandler<LifecycleEvent> = (
   state,
@@ -159,21 +193,82 @@ export const projectGameStateFromStream = (
   let state = initialState
     ? migrateGameState(structuredClone(initialState))
     : null;
+  let pendingMovementDetection = false;
+  let pendingRaceFuel: Array<{
+    shipId: ShipId;
+    owner: PlayerId;
+    fuelSpent: number;
+  }> = [];
+
+  const flushPendingRaceFuel = (currentState: GameState | null): void => {
+    if (!currentState || pendingRaceFuel.length === 0) return;
+    if (currentState.scenarioRules.checkpointBodies) {
+      for (const entry of pendingRaceFuel) {
+        const player = currentState.players[entry.owner];
+        if (player?.totalFuelSpent !== undefined) {
+          player.totalFuelSpent += entry.fuelSpent;
+        }
+      }
+    }
+    pendingRaceFuel = [];
+  };
 
   for (const envelope of events) {
-    const projected = projectEvent(state, envelope.event, envelope.gameId, map);
+    const { event } = envelope;
+
+    if (!isShipLoopEvent(event)) {
+      flushPendingRaceFuel(state);
+    }
+
+    if (
+      pendingMovementDetection &&
+      state !== null &&
+      !MOVEMENT_RESOLUTION_EVENTS.has(event.type)
+    ) {
+      applyDetection(state, map);
+      pendingMovementDetection = false;
+    }
+
+    const projected = projectEvent(state, event, envelope.gameId, map);
 
     if (!projected.ok) {
       return projected;
     }
 
     state = projected.value;
+
+    if (event.type === 'shipMoved') {
+      if (state.scenarioRules.checkpointBodies && event.fuelSpent > 0) {
+        const movedShip = state.ships.find((ship) => ship.id === event.shipId);
+        if (movedShip) {
+          pendingRaceFuel.push({
+            shipId: event.shipId,
+            owner: movedShip.owner,
+            fuelSpent: event.fuelSpent,
+          });
+        }
+      }
+    } else if (
+      event.type === 'shipCrashed' ||
+      (event.type === 'shipDestroyed' && event.cause === 'crash')
+    ) {
+      pendingRaceFuel = pendingRaceFuel.filter(
+        (entry) => entry.shipId !== event.shipId,
+      );
+    }
+
+    if (DETECTION_RECOMPUTE_AFTER.has(event.type)) {
+      pendingMovementDetection = true;
+    }
+
+    if (MORAL_VICTORY_TRIGGER_EVENTS.has(event.type)) {
+      applyEscapeMoralVictory(state);
+    }
   }
 
-  if (
-    state !== null &&
-    events.some((env) => DETECTION_RECOMPUTE_AFTER.has(env.event.type))
-  ) {
+  flushPendingRaceFuel(state);
+
+  if (state !== null && pendingMovementDetection) {
     applyDetection(state, map);
   }
 

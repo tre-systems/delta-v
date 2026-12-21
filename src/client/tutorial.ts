@@ -20,6 +20,8 @@ export interface TutorialPhaseContext {
   training?: boolean;
   targetBody?: string | null;
   movementFeedback?: string | null;
+  canLandBody?: string | null;
+  hasWeakGravity?: boolean;
 }
 
 const helpSectionForTutorialStep = (step: TutorialStep): string => {
@@ -29,6 +31,8 @@ const helpSectionForTutorialStep = (step: TutorialStep): string => {
     case 'fuel':
       return 'help-group-movement';
     case 'gravity':
+    case 'orbit-landing':
+    case 'weak-gravity':
       return 'help-group-gravity';
     case 'ordnance-intro':
       return 'help-group-ordnance';
@@ -52,6 +56,8 @@ interface TutorialStep {
   // Full-phase tips are useful when reached, but should not block first-run
   // onboarding completion in Beginner routes that never enter those phases.
   completionOptional?: boolean;
+  // Contextual predicate for situation-triggered tips (orbit/landing, weak gravity).
+  matchesContext?: (context: TutorialPhaseContext) => boolean;
 }
 
 export interface Tutorial {
@@ -72,6 +78,26 @@ export interface Tutorial {
 
 const STEPS: TutorialStep[] = [
   {
+    id: 'orbit-landing',
+    phase: 'astrogation',
+    text: 'You are in orbit. Click LAND (costs 1 fuel) and press Confirm to touch down.',
+    mobileText:
+      'You are in orbit. Tap LAND (costs 1 fuel) and press Confirm to touch down.',
+    once: true,
+    completionOptional: true,
+    matchesContext: (context) => Boolean(context.canLandBody),
+  },
+  {
+    id: 'weak-gravity',
+    phase: 'astrogation',
+    text: 'Weak moon gravity ahead. Click the dashed gravity arrow (or press G) to ignore a single moon pull.',
+    mobileText:
+      'Weak moon gravity ahead. Tap the dashed gravity arrow to ignore a single moon pull.',
+    once: true,
+    completionOptional: true,
+    matchesContext: (context) => Boolean(context.hasWeakGravity),
+  },
+  {
     id: 'welcome',
     phase: 'astrogation',
     text: 'Your ship is selected. Choose a numbered burn circle to change its dashed route.',
@@ -81,20 +107,20 @@ const STEPS: TutorialStep[] = [
   {
     id: 'select-ship',
     phase: 'astrogation',
-    text: "Choose this turn's burn. The course summary previews fuel, speed, and danger before you confirm.",
+    text: "Choose this turn's burn. Check the top Fuel readout and dashed preview before pressing Confirm.",
     mobileText:
-      "Choose this turn's burn. The course summary previews fuel, speed, and danger before you confirm.",
+      "Choose this turn's burn. Check the top Fuel readout and dashed preview before pressing Confirm.",
   },
   {
     id: 'gravity',
     phase: 'astrogation',
-    text: 'Watch the course preview near colored gravity rings. Gravity bends your route on the following turn.',
+    text: 'Watch the dashed route near colored gravity rings. Gravity bends your path on the following turn.',
     minTurn: 2,
   },
   {
     id: 'fuel',
     phase: 'astrogation',
-    text: 'Check your fuel before confirming. Drifting is free; each burn costs 1 fuel.',
+    text: 'Check the top Fuel readout before confirming. Drifting is free; each burn costs 1 fuel.',
     minTurn: 3,
   },
   {
@@ -148,6 +174,10 @@ export const createTutorial = (deps: TutorialCreateDeps = {}): Tutorial => {
   // from shownSteps (which only grows on "Got it" clicks) so telemetry
   // dedupes per tutorial session while tips keep re-appearing visually.
   let stepShownTelemetry = new Set<string>();
+  // Tracks `once: true` steps shown during the current game so they never
+  // repeat on later turns even if the player didn't click "Got it".
+  let seenOnceSteps = new Set<string>();
+  let skipped = false;
   let activeStepId: string | null = null;
   // Cache mobile-ness at tutorial construction time. Re-evaluating on every
   // showStep() can flip copy mid-tutorial during device rotation, which is
@@ -208,8 +238,17 @@ export const createTutorial = (deps: TutorialCreateDeps = {}): Tutorial => {
     }
 
     activeStepId = step.id;
+    if (step.once) {
+      seenOnceSteps.add(step.id);
+    }
     openHelpTargetSection = helpSectionForTutorialStep(step);
 
+    const orbitLandingText =
+      step.id === 'orbit-landing' && context.canLandBody
+        ? cachedMobile
+          ? `You are in orbit around ${context.canLandBody}. Tap LAND (costs 1 fuel) and press Confirm to touch down.`
+          : `You are in orbit around ${context.canLandBody}. Click LAND (costs 1 fuel) and press Confirm to touch down.`
+        : null;
     const trainingWelcome =
       step.id === 'welcome' && context.training && turn === 1
         ? `Try the glowing gold burn circle toward ${context.targetBody ?? 'the objective'}. It is a safe first burn, and you can Undo before confirming.`
@@ -220,7 +259,8 @@ export const createTutorial = (deps: TutorialCreateDeps = {}): Tutorial => {
         : null;
     text(
       textEl,
-      trainingWelcome ??
+      orbitLandingText ??
+        trainingWelcome ??
         movementFeedback ??
         (cachedMobile && step.mobileText ? step.mobileText : step.text),
     );
@@ -278,7 +318,19 @@ export const createTutorial = (deps: TutorialCreateDeps = {}): Tutorial => {
     hideTip();
   };
 
+  const restoreGameplayFocus = (): void => {
+    const canvas = document.getElementById('gameCanvas') as HTMLElement | null;
+    if (canvas) {
+      canvas.focus({ preventScroll: true });
+      return;
+    }
+    if (document.activeElement instanceof HTMLElement) {
+      document.activeElement.blur();
+    }
+  };
+
   const skip = (): void => {
+    skipped = true;
     emitTelemetry('tutorial_skipped', { step: activeStepId ?? undefined });
     complete();
     hideTip();
@@ -293,12 +345,26 @@ export const createTutorial = (deps: TutorialCreateDeps = {}): Tutorial => {
     turn: number,
     context: TutorialPhaseContext = {},
   ): void => {
-    if (completed) {
+    if (skipped) {
+      return;
+    }
+
+    const allowContextualDuringTraining =
+      completed && Boolean(context.training);
+    if (completed && !allowContextualDuringTraining) {
       return;
     }
 
     const step = STEPS.find((candidate) => {
+      if (allowContextualDuringTraining && !candidate.matchesContext) {
+        return false;
+      }
+
       if (shownSteps.has(candidate.id)) {
+        return false;
+      }
+
+      if (candidate.once && seenOnceSteps.has(candidate.id)) {
         return false;
       }
 
@@ -307,6 +373,10 @@ export const createTutorial = (deps: TutorialCreateDeps = {}): Tutorial => {
       }
 
       if (candidate.minTurn && turn < candidate.minTurn) {
+        return false;
+      }
+
+      if (candidate.matchesContext && !candidate.matchesContext(context)) {
         return false;
       }
 
@@ -323,8 +393,10 @@ export const createTutorial = (deps: TutorialCreateDeps = {}): Tutorial => {
 
   const reset = (): void => {
     completed = false;
+    skipped = false;
     shownSteps = new Set<string>();
     stepShownTelemetry = new Set<string>();
+    seenOnceSteps = new Set<string>();
     activeStepId = null;
     tutorialStartTime = null;
     try {
@@ -338,7 +410,16 @@ export const createTutorial = (deps: TutorialCreateDeps = {}): Tutorial => {
   const onGameplayAction = (action: string): void => {
     if (
       (activeStepId === 'welcome' && action === 'burn_planned') ||
-      (activeStepId === 'select-ship' && action === 'orders_confirmed')
+      ((activeStepId === 'select-ship' ||
+        activeStepId === 'gravity' ||
+        activeStepId === 'fuel') &&
+        action === 'orders_confirmed') ||
+      (activeStepId === 'orbit-landing' &&
+        (action === 'landing_planned' || action === 'orders_confirmed')) ||
+      (activeStepId === 'weak-gravity' &&
+        (action === 'weak_gravity_toggled' || action === 'orders_confirmed')) ||
+      (activeStepId === 'ordnance-intro' && action === 'ordnance_acted') ||
+      (activeStepId === 'combat-intro' && action === 'combat_acted')
     ) {
       advance();
     }
@@ -349,8 +430,14 @@ export const createTutorial = (deps: TutorialCreateDeps = {}): Tutorial => {
   };
 
   withScope(scope, () => {
-    listen(byId('tutorialNextBtn'), 'click', () => advance());
-    listen(byId('tutorialSkipBtn'), 'click', () => skip());
+    listen(byId('tutorialNextBtn'), 'click', () => {
+      advance();
+      restoreGameplayFocus();
+    });
+    listen(byId('tutorialSkipBtn'), 'click', () => {
+      skip();
+      restoreGameplayFocus();
+    });
     listen(openHelpBtnEl, 'click', () => {
       if (!deps.openHelpSection) {
         return;

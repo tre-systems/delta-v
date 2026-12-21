@@ -140,11 +140,16 @@ const createController = () => {
     updateSoundButton: vi.fn(),
   };
   const replayController = {
-    controlsSignal: { peek: vi.fn(() => ({ active: false })) },
+    controlsSignal: {
+      peek: vi.fn(() => ({ active: false, canReturnToSummary: false })),
+    },
     selectMatch: vi.fn(),
     toggleReplay: vi.fn(async () => {}),
+    returnToSummary: vi.fn(),
     exitReplay: vi.fn(),
+    togglePlay: vi.fn(),
     stepReplay: vi.fn(),
+    cycleSpeed: vi.fn(),
   };
   const sessionApi = {
     createGame: vi.fn(),
@@ -583,5 +588,36 @@ describe('main-interactions', () => {
       from: 'ai',
       difficulty: 'hard',
     });
+  });
+
+  it('fires tutorial gameplay actions on turns 2+ and returns post-game replays to summary', () => {
+    const { controller, deps, setGameState } = createController();
+    setGameState({
+      gameId: asGameId('GAME3'),
+      scenario: 'biplanetary',
+      turnNumber: 3,
+      ships: [],
+    });
+
+    controller.dispatch({ type: 'confirmOrders' });
+    expect(deps.onTutorialGameplayAction).toHaveBeenCalledWith(
+      'orders_confirmed',
+    );
+    expect(deps.trackEvent).not.toHaveBeenCalledWith(
+      'first_turn_action',
+      expect.anything(),
+    );
+
+    deps.replayController.controlsSignal.peek.mockReturnValue({
+      active: true,
+      canReturnToSummary: true,
+    });
+    mocks.resolveUIEventPlan.mockReturnValueOnce({
+      kind: 'command',
+      command: { type: 'exitToMenu' },
+    });
+    controller.handleUIEvent({ type: 'exit' });
+    expect(deps.replayController.returnToSummary).toHaveBeenCalledOnce();
+    expect(deps.replayController.exitReplay).not.toHaveBeenCalled();
   });
 });

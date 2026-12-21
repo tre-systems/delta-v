@@ -28,6 +28,8 @@ export type ReplaySpeed = 0.5 | 1 | 2 | 4;
 export interface ReplayControlsView {
   available: boolean;
   active: boolean;
+  /** True when watching a post-game replay with a Game Over summary to return to. */
+  canReturnToSummary?: boolean;
   loading: boolean;
   playing: boolean;
   statusText: string;
@@ -108,6 +110,7 @@ export interface OverlayStateStore {
 export const createHiddenReplayControls = (): ReplayControlsView => ({
   available: false,
   active: false,
+  canReturnToSummary: false,
   loading: false,
   playing: false,
   statusText: '',
@@ -494,6 +497,9 @@ export const createOverlayView = (
   const replayBarNextBtn = byId<HTMLButtonElement>('replayBarNextBtn');
   const replayBarEndBtn = byId<HTMLButtonElement>('replayBarEndBtn');
   const replayBarSpeedBtn = byId<HTMLButtonElement>('replayBarSpeedBtn');
+  const replayBarSummaryBtn = document.getElementById(
+    'replayBarSummaryBtn',
+  ) as HTMLButtonElement | null;
   const replayBarTurnLabelEl = byId('replayBarTurnLabel');
   const replayBarProgressEl = byId('replayBarProgress');
   const replayBarProgressFillEl = byId('replayBarProgressFill');
@@ -748,7 +754,7 @@ export const createOverlayView = (
       visible(nextMissionBtn, trainingSummaryText.length > 0, 'inline-flex');
       text(rematchBtn, gameOverView.rematchText);
       rematchBtn.disabled = gameOverView.rematchDisabled;
-      visible(rematchBtn, trainingSummaryText.length === 0, 'inline-flex');
+      visible(rematchBtn, true, 'inline-flex');
 
       // Apply outcome theme to the overlay root
       gameOverEl.classList.remove(
@@ -811,6 +817,13 @@ export const createOverlayView = (
         replayBarEndBtn.disabled = !replayView.canEnd;
 
         text(replayBarSpeedBtn, `${replayView.speed}x`);
+        if (replayBarSummaryBtn) {
+          visible(
+            replayBarSummaryBtn,
+            Boolean(replayView.canReturnToSummary),
+            'inline-flex',
+          );
+        }
         text(replayBarTurnLabelEl, replayView.turnLabel);
         const pct = Math.max(0, Math.min(100, replayView.progress * 100));
         replayBarProgressFillEl.style.width = `${pct}%`;

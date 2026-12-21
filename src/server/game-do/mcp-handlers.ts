@@ -37,6 +37,7 @@ import {
   dispatchGameStateActionForHttp,
   isGameStateActionMessage,
 } from './actions';
+import { resolveAutoplayTarget } from './bot';
 import {
   clearHostedMcpSeatEvents,
   enableHostedMcpSeatEvents,
@@ -258,9 +259,19 @@ const buildAgentReadyInfo = async (
   deps: Pick<McpRequestDeps, 'storage'>,
   state: GameState,
   playerId: PlayerId,
+  roomConfig: RoomConfig,
 ): Promise<AgentReadyInfo> => {
+  const actionable = isActionable(state, playerId);
+  const autoplayTarget = resolveAutoplayTarget(state, roomConfig);
+  const hasAnyAgentSeat = roomConfig.players.some(
+    (player) => player.kind === 'agent',
+  );
+  const botTurnTargetsSeat =
+    autoplayTarget !== null
+      ? autoplayTarget.playerId === playerId
+      : !hasAnyAgentSeat;
   const actionDeadlineAt =
-    isActionable(state, playerId) && state.phase !== 'gameOver'
+    actionable && state.phase !== 'gameOver' && botTurnTargetsSeat
       ? ((await deps.storage.get<number>(GAME_DO_STORAGE_KEYS.botTurnAt)) ??
         null)
       : null;
@@ -269,7 +280,7 @@ const buildAgentReadyInfo = async (
       ? null
       : Math.max(0, actionDeadlineAt - Date.now());
   return {
-    actionable: isActionable(state, playerId),
+    actionable,
     reason: agentReadyReason(state, playerId),
     actionDeadlineAt,
     msUntilAutoplay,
@@ -390,7 +401,12 @@ const handleObservationRequest = async (
     const parsed = parseObservationOptions(url.searchParams);
     const { compactState, ...opts } = parsed;
     opts.gameCode = roomConfig.code;
-    opts.agentReady = await buildAgentReadyInfo(deps, view.state, playerId);
+    opts.agentReady = await buildAgentReadyInfo(
+      deps,
+      view.state,
+      playerId,
+      roomConfig,
+    );
     const autoNotice = deps.consumeLastTurnAutoPlayNotice(playerId);
     if (autoNotice) opts.lastTurnAutoPlayed = autoNotice;
     const observation = finalizeObservation(
@@ -481,7 +497,12 @@ const handleWaitRequest = async (
         });
       }
       if (isActionable(view.state, playerId)) {
-        opts.agentReady = await buildAgentReadyInfo(deps, view.state, playerId);
+        opts.agentReady = await buildAgentReadyInfo(
+          deps,
+          view.state,
+          playerId,
+          roomConfig,
+        );
         const autoNotice = deps.consumeLastTurnAutoPlayNotice(playerId);
         if (autoNotice) opts.lastTurnAutoPlayed = autoNotice;
         const observation = finalizeObservation(
@@ -730,13 +751,18 @@ const buildOptionalObservation = async (
   body: ActionRequestBody,
   view: PlayerStateView,
   playerId: PlayerId,
-  gameCode: string,
+  roomConfig: RoomConfig,
 ): Promise<Record<string, unknown> | undefined> => {
   if (body.includeNextObservation !== true) return undefined;
   const parsed = parseObservationOptions(body as Record<string, unknown>);
   const { compactState, ...opts } = parsed;
-  opts.gameCode = gameCode;
-  opts.agentReady = await buildAgentReadyInfo(deps, view.state, playerId);
+  opts.gameCode = roomConfig.code;
+  opts.agentReady = await buildAgentReadyInfo(
+    deps,
+    view.state,
+    playerId,
+    roomConfig,
+  );
   const autoNotice = deps.consumeLastTurnAutoPlayNotice(playerId);
   if (autoNotice) opts.lastTurnAutoPlayed = autoNotice;
   return {
@@ -928,7 +954,7 @@ const handleActionRequest = async (
           body,
           after,
           playerId,
-          roomConfig.code,
+          roomConfig,
         ),
       });
     }

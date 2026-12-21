@@ -159,14 +159,42 @@ button:focus-visible {
   color: var(--muted-strong);
 }
 
-.header-back {
+.header-nav {
   margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+}
+
+.header-nav-link {
+  font-size: 0.85rem;
+  color: var(--muted);
+  text-decoration: none;
+  padding: 0.3rem 0.55rem;
+  border-radius: 6px;
+  transition: color 0.15s, background 0.15s;
+}
+
+.header-nav-link:hover {
+  color: var(--accent);
+  background: var(--accent-soft);
+  text-decoration: none;
+}
+
+.header-back {
   font-size: 0.85rem;
   color: var(--muted);
   border: 1px solid var(--border);
   padding: 0.35rem 0.85rem;
   border-radius: 999px;
   transition: border-color 0.15s, color 0.15s;
+}
+
+@media (max-width: 560px) {
+  .header-nav-link {
+    display: none;
+  }
 }
 
 .header-back:hover {

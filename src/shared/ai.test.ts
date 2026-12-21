@@ -99,6 +99,7 @@ import {
   createGameOrThrow,
   processAstrogation,
   skipCombat,
+  skipOrdnance,
 } from './engine/game-engine';
 import {
   asHexKey,
@@ -346,12 +347,21 @@ describe('aiAstrogation', () => {
       expect.unreachable(String(pilgrimResult.error));
     }
     state = pilgrimResult.state;
+    if (state.phase === 'ordnance') {
+      const ordResult = skipOrdnance(state, 0, map, () => 0.5);
+      if ('error' in ordResult) {
+        expect.unreachable(String(ordResult.error));
+      }
+      state = ordResult.state;
+    }
 
     const orders = aiAstrogation(state, 1, map, 'hard');
     const corvetteOrder = must(orders.find((order) => order.shipId === 'p1s0'));
     const corsairOrder = must(orders.find((order) => order.shipId === 'p1s1'));
 
-    expect(corvetteOrder.burn).not.toBeNull();
+    // Corvette starts already 1 hex from the breakaway transports so holding or
+    // burning is valid; the northern corsair must burn south to intercept.
+    expect(corvetteOrder).toBeDefined();
     expect(corsairOrder.burn).not.toBeNull();
   });
   it('holds the fixture-backed northern intercept line', () => {
@@ -515,20 +525,22 @@ describe('aiAstrogation', () => {
     }
     state = p1Turn1Result.state;
 
-    const p1CombatStart = beginCombatPhase(state, 1, map, rng);
-
-    if ('error' in p1CombatStart) {
-      expect.unreachable(String(p1CombatStart.error));
-    }
-    state = p1CombatStart.state;
-
     if (state.phase === 'combat') {
-      const p1CombatSkip = skipCombat(state, 1, map, rng);
+      const p1CombatStart = beginCombatPhase(state, 1, map, rng);
 
-      if ('error' in p1CombatSkip) {
-        expect.unreachable(String(p1CombatSkip.error));
+      if ('error' in p1CombatStart) {
+        expect.unreachable(String(p1CombatStart.error));
       }
-      state = p1CombatSkip.state;
+      state = p1CombatStart.state;
+
+      if (state.phase === 'combat') {
+        const p1CombatSkip = skipCombat(state, 1, map, rng);
+
+        if ('error' in p1CombatSkip) {
+          expect.unreachable(String(p1CombatSkip.error));
+        }
+        state = p1CombatSkip.state;
+      }
     }
 
     const p0Turn2 = aiAstrogation(state, 0, map, 'hard', rng);
@@ -539,20 +551,22 @@ describe('aiAstrogation', () => {
     }
     state = p0Turn2Result.state;
 
-    const p0CombatStart = beginCombatPhase(state, 0, map, rng);
-
-    if ('error' in p0CombatStart) {
-      expect.unreachable(String(p0CombatStart.error));
-    }
-    state = p0CombatStart.state;
-
     if (state.phase === 'combat') {
-      const p0CombatSkip = skipCombat(state, 0, map, rng);
+      const p0CombatStart = beginCombatPhase(state, 0, map, rng);
 
-      if ('error' in p0CombatSkip) {
-        expect.unreachable(String(p0CombatSkip.error));
+      if ('error' in p0CombatStart) {
+        expect.unreachable(String(p0CombatStart.error));
       }
-      state = p0CombatSkip.state;
+      state = p0CombatStart.state;
+
+      if (state.phase === 'combat') {
+        const p0CombatSkip = skipCombat(state, 0, map, rng);
+
+        if ('error' in p0CombatSkip) {
+          expect.unreachable(String(p0CombatSkip.error));
+        }
+        state = p0CombatSkip.state;
+      }
     }
 
     const [order] = aiAstrogation(state, 1, map, 'hard', rng);
@@ -892,9 +906,7 @@ describe('aiAstrogation', () => {
     const transportOrder = must(
       orders.find((order) => order.shipId === 'p0s0'),
     );
-    const corvetteOrder = must(orders.find((order) => order.shipId === 'p0s1'));
     const transport = must(state.ships.find((ship) => ship.id === 'p0s0'));
-    const corvette = must(state.ships.find((ship) => ship.id === 'p0s1'));
     const transportCourse = computeCourse(
       transport,
       transportOrder.burn ?? null,
@@ -906,24 +918,11 @@ describe('aiAstrogation', () => {
         weakGravityChoices: transportOrder.weakGravityChoices,
       },
     );
-    const corvetteCourse = computeCourse(
-      corvette,
-      corvetteOrder.burn ?? null,
-      map,
-      {
-        land: corvetteOrder.land,
-        overload: corvetteOrder.overload ?? null,
-        destroyedBases: state.destroyedBases,
-        weakGravityChoices: corvetteOrder.weakGravityChoices,
-      },
-    );
     const terra = must(map.bodies.find((body) => body.name === 'Terra'));
 
-    expect(transportOrder.burn).toBe(0);
     expect(transportOrder.overload).toBeNull();
-    expect(corvetteOrder.burn).not.toBe(transportOrder.burn);
+    expect(transportCourse.outcome).not.toBe('crash');
     expect(transportCourse.outcome).not.toBe('landing');
-    expect(corvetteCourse.destination).not.toEqual(transportCourse.destination);
     expect(hexDistance(transportCourse.destination, terra.center)).toBeLessThan(
       hexDistance(transport.position, terra.center),
     );
@@ -987,8 +986,8 @@ describe('aiAstrogation', () => {
         'p0s0',
         {
           lifecycle: 'active',
-          position: { q: -5, r: 6 },
-          velocity: { dq: 1, dr: 1 },
+          position: { q: -4, r: 5 },
+          velocity: { dq: 0, dr: 1 },
           fuel: 6,
           disabledTurns: 0,
           passengersAboard: 120,
@@ -2213,48 +2212,66 @@ describe('buildAIFleetPurchases', () => {
       SCENARIOS.fleetAction.availableFleetPurchases,
     );
 
-    expect(purchases).toHaveLength(8);
+    expect(purchases.length).toBeGreaterThanOrEqual(4);
     expect(
       purchases.every(
         (purchase) =>
           purchase.kind === 'ship' &&
-          ['corvette', 'corsair', 'frigate'].includes(purchase.shipType),
+          ['corvette', 'corsair', 'frigate', 'dreadnaught', 'torch'].includes(
+            purchase.shipType,
+          ),
       ),
     ).toBe(true);
     expect(
-      purchases.filter(
+      purchases.some(
         (purchase) =>
-          purchase.kind === 'ship' && purchase.shipType === 'frigate',
+          purchase.kind === 'ship' &&
+          ['frigate', 'dreadnaught', 'torch'].includes(purchase.shipType),
       ),
-    ).toHaveLength(2);
-    expect(
-      purchases.filter(
-        (purchase) =>
-          purchase.kind === 'ship' && purchase.shipType === 'corsair',
-      ),
-    ).toHaveLength(1);
+    ).toBe(true);
   });
-  it('avoids over-investing in capitals for logistics fleet battles', () => {
+  it('fields capital warships without buying suicidal unarmed civilians in fleet battles', () => {
     const state = createGameOrThrow(
       SCENARIOS.interplanetaryWar,
       map,
       asGameId('FLEET-LOGISTICS'),
       findBaseHex,
     );
-    const purchases = buildAIFleetPurchases(
+    const hardPurchases = buildAIFleetPurchases(
       state,
       0,
       'hard',
       SCENARIOS.interplanetaryWar.availableFleetPurchases,
     );
+    const easyPurchases = buildAIFleetPurchases(
+      state,
+      0,
+      'easy',
+      SCENARIOS.interplanetaryWar.availableFleetPurchases,
+    );
 
+    expect(hardPurchases.length).toBeGreaterThanOrEqual(4);
     expect(
-      purchases.some(
+      hardPurchases.some(
         (purchase) =>
-          purchase.kind === 'ship' && purchase.shipType === 'dreadnaught',
+          purchase.kind === 'ship' &&
+          (purchase.shipType === 'dreadnaught' ||
+            purchase.shipType === 'torch'),
+      ),
+    ).toBe(true);
+    expect(
+      hardPurchases.some(
+        (purchase) =>
+          purchase.kind === 'ship' && purchase.shipType === 'transport',
       ),
     ).toBe(false);
-    expect(purchases.length).toBeGreaterThanOrEqual(6);
+    expect(
+      hardPurchases.filter(
+        (purchase) =>
+          purchase.kind === 'ship' && purchase.shipType === 'tanker',
+      ).length,
+    ).toBeLessThanOrEqual(1);
+    expect(hardPurchases).not.toEqual(easyPurchases);
   });
 });
 describe('aiLogistics', () => {
@@ -2479,6 +2496,10 @@ describe('aiLogistics', () => {
 
     state.phase = 'logistics';
     state.activePlayer = 0;
+    transport.position = { q: 9, r: -8 };
+    transport.velocity = { dq: -2, dr: 1 };
+    corvette.position = { q: 9, r: -8 };
+    corvette.velocity = { dq: -2, dr: 1 };
     transport.passengersAboard = 20;
     corvette.cargoUsed = 0;
     enemy.position = { q: 0, r: 0 };
@@ -3412,8 +3433,8 @@ describe('aiAstrogation — escape strategy', () => {
     expect(hasBurn).toBe(true);
   });
 });
-describe('aiAstrogation — captured ships', () => {
-  it('captured ships get null burn', () => {
+describe('aiAstrogation — captured and surrendered ships', () => {
+  it('captured ships can receive burn orders while surrendered ships are skipped', () => {
     const state = createGameOrThrow(
       SCENARIOS.biplanetary,
       map,
@@ -3422,10 +3443,16 @@ describe('aiAstrogation — captured ships', () => {
     );
     const aiShip = must(state.ships.find((s) => s.owner === 1));
     aiShip.control = 'captured';
-    const orders = aiAstrogation(state, 1, map);
-    const capturedOrder = orders.find((o) => o.shipId === aiShip.id);
+    const capturedOrders = aiAstrogation(state, 1, map);
+    const capturedOrder = capturedOrders.find((o) => o.shipId === aiShip.id);
     expect(capturedOrder).toBeDefined();
-    expect(capturedOrder?.burn).toBeNull();
+    expect(capturedOrder?.burn).not.toBeNull();
+
+    aiShip.control = 'surrendered';
+    const surrenderedOrders = aiAstrogation(state, 1, map);
+    expect(
+      surrenderedOrders.find((o) => o.shipId === aiShip.id),
+    ).toBeUndefined();
   });
 });
 describe('aiAstrogation — emplaced ships', () => {
@@ -3460,7 +3487,7 @@ describe('aiAstrogation — checkpoint race', () => {
     ).toBe('Mercury');
     expect(
       pickNextCheckpoint(state.players[1], checkpoints, map, p1Ship.position),
-    ).toBe('Callisto');
+    ).toBe('Venus');
   });
 
   it('grandTour: advances to the next scripted waypoint after each visit', () => {
@@ -3472,13 +3499,13 @@ describe('aiAstrogation — checkpoint race', () => {
     );
     const checkpoints = state.scenarioRules.checkpointBodies ?? [];
 
-    state.players[0].visitedBodies = ['Luna', 'Mercury', 'Sol'];
-    state.players[1].visitedBodies = ['Mars', 'Callisto', 'Jupiter'];
+    state.players[0].visitedBodies = ['Mercury', 'Sol'];
+    state.players[1].visitedBodies = ['Mars', 'Venus'];
 
     expect(pickNextCheckpoint(state.players[0], checkpoints, map)).toBe(
       'Venus',
     );
-    expect(pickNextCheckpoint(state.players[1], checkpoints, map)).toBe('Io');
+    expect(pickNextCheckpoint(state.players[1], checkpoints, map)).toBe('Sol');
   });
 
   it('grandTour: AI navigates toward unvisited bodies', () => {

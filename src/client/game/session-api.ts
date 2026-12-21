@@ -404,13 +404,35 @@ export const createSessionApi = (deps: SessionApiDeps) => {
       });
 
       if (!response.ok) {
+        let serverHint: string | null = null;
+        if (response.status === 409) {
+          try {
+            const errBody = (await response.json()) as {
+              hint?: unknown;
+              message?: unknown;
+            };
+            if (typeof errBody.hint === 'string' && errBody.hint.length > 0) {
+              serverHint = errBody.hint;
+            } else if (
+              typeof errBody.message === 'string' &&
+              errBody.message.length > 0
+            ) {
+              serverHint = errBody.message;
+            }
+          } catch {
+            // Fall back to generic message if body isn't JSON.
+          }
+        }
         releaseQuickMatch();
         deps.track('quick_match_failed', {
           scenario: QUICK_MATCH_SCENARIO,
-          reason: 'server',
+          reason: response.status === 409 ? 'already_active' : 'server',
           status: response.status,
         });
-        deps.showToast(TOAST.session.quickMatchUnavailable, 'error');
+        deps.showToast(
+          serverHint ?? TOAST.session.quickMatchUnavailable,
+          'error',
+        );
         deps.setState('menu');
         return;
       }
@@ -653,8 +675,13 @@ export const createSessionApi = (deps: SessionApiDeps) => {
   // active (it becomes a no-op).
   const cancelQuickMatch = (): void => {
     if (quickMatchTicket === null) return;
+    const ticket = quickMatchTicket;
     const scenario = QUICK_MATCH_SCENARIO;
     releaseQuickMatch();
+    void fetchImpl(`/quick-match/${encodeURIComponent(ticket)}`, {
+      method: 'DELETE',
+      keepalive: true,
+    }).catch(() => {});
     deps.track('quick_match_cancelled', { scenario });
     deps.setState('menu');
   };

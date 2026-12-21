@@ -2,18 +2,21 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { must } from '../assert';
 import { ORBITAL_BASE_MASS } from '../constants';
 import { asHexKey, hexKey } from '../hex';
-import { asGameId, asShipId } from '../ids';
+import { asGameId, asOrdnanceId, asShipId } from '../ids';
 import { buildSolarSystemMap, findBaseHex, SCENARIOS } from '../map-data';
 import type {
   GameState,
   MapHex,
+  MovementEvent,
+  OrdnanceMovement,
   PlayerId,
   Ship,
   SolarSystemMap,
 } from '../types';
-import { createGameOrThrow } from './game-engine';
+import { createGameOrThrow, processOrdnance } from './game-engine';
 import {
   isAsteroidHex,
+  moveOrdnance,
   processEmplacement,
   queueAsteroidHazards,
   resolvePendingAsteroidHazards,
@@ -663,5 +666,341 @@ describe('processEmplacement', () => {
     ship.type = 'corvette';
     const result = processEmplacement(state, 0, [{ shipId: ship.id }], map);
     expect('error' in result).toBe(true);
+  });
+  it('rejects emplacement by a surrendered carrier', () => {
+    const state = createConvoyGame();
+    state.phase = 'ordnance';
+    state.activePlayer = 0;
+    const ship = makeTransportWithBase(
+      state,
+      0,
+      { q: -9, r: -6 },
+      { dq: 1, dr: 0 },
+    );
+    ship.control = 'surrendered';
+    const result = processEmplacement(state, 0, [{ shipId: ship.id }], map);
+    expect('error' in result).toBe(true);
+  });
+});
+
+describe('Wave 1B ordnance path ordering, gravity, and devastation fixes', () => {
+  it('skips i=0 static terrain/base collision so launching from a base or asteroid does not self-destruct', () => {
+    const state = createGameOrThrow(
+      SCENARIOS.biplanetary,
+      map,
+      asGameId('ORD-I0'),
+      findBaseHex,
+    );
+    const marsBase = must(findBaseHex(map, 'Mars'));
+    const ship = must(state.ships.find((s) => s.owner === 0));
+    ship.type = 'frigate';
+    ship.lifecycle = 'active';
+    ship.position = { ...marsBase };
+    ship.velocity = { dq: 0, dr: -1 };
+    state.phase = 'ordnance';
+    state.activePlayer = 0;
+    state.pendingAstrogationOrders = [
+      { shipId: ship.id, burn: null, overload: null },
+    ];
+
+    const result = processOrdnance(
+      state,
+      0,
+      [
+        {
+          shipId: ship.id,
+          ordnanceType: 'nuke',
+          torpedoAccel: null,
+          torpedoAccelSteps: null,
+        },
+      ],
+      map,
+      () => 0.5,
+    );
+    expect('error' in result).toBe(false);
+    if ('error' in result) return;
+    // Launching from marsBase must NOT destroy marsBase at i=0.
+    expect(result.state.destroyedBases).not.toContain(hexKey(marsBase));
+    expect(result.state.ordnance).toHaveLength(1);
+  });
+
+  it('hits orbiting ships on gravity-ring base hexes before ground bases, and torpedoes fly over empty ground bases', () => {
+    const state = createGameOrThrow(
+      SCENARIOS.biplanetary,
+      map,
+      asGameId('ORD-ORB'),
+      findBaseHex,
+    );
+    const marsBase = must(findBaseHex(map, 'Mars'));
+    const enemy = must(state.ships.find((s) => s.owner === 1));
+    enemy.lifecycle = 'active';
+    enemy.position = { ...marsBase };
+    enemy.velocity = { dq: 0, dr: 0 };
+
+    state.ordnance = [
+      {
+        id: asOrdnanceId('torp1'),
+        type: 'torpedo',
+        owner: 0,
+        sourceShipId: null,
+        position: { q: marsBase.q + 1, r: marsBase.r },
+        velocity: { dq: -1, dr: 0 },
+        turnsRemaining: 4,
+        lifecycle: 'active',
+        pendingGravityEffects: [],
+      },
+    ];
+    const ordMoves: OrdnanceMovement[] = [];
+    const events: MovementEvent[] = [];
+    moveOrdnance(state, 0, map, [], ordMoves, events, () => 0.99);
+
+    // Torpedo hit the orbiting ship on the Mars base hex instead of dying on the ground base.
+    expect(events.some((e) => e.type === 'torpedoHit')).toBe(true);
+    expect(enemy.damage.disabledTurns).toBeGreaterThan(0);
+    expect(state.destroyedBases).toEqual([]);
+
+    // Empty ground base hex: torpedo passes cleanly over it without baseCollision.
+    const emptyState = createGameOrThrow(
+      SCENARIOS.biplanetary,
+      map,
+      asGameId('ORD-PASS'),
+      findBaseHex,
+    );
+    for (const s of emptyState.ships) {
+      s.position = { q: 20, r: 20 };
+      s.lifecycle = 'active';
+    }
+    emptyState.ordnance = [
+      {
+        id: asOrdnanceId('torp2'),
+        type: 'torpedo',
+        owner: 0,
+        sourceShipId: null,
+        position: { q: marsBase.q + 1, r: marsBase.r },
+        velocity: { dq: -1, dr: 0 },
+        turnsRemaining: 4,
+        lifecycle: 'active',
+        pendingGravityEffects: [],
+      },
+    ];
+    const passMoves: OrdnanceMovement[] = [];
+    moveOrdnance(emptyState, 0, map, [], passMoves, [], () => 0.5);
+    expect(passMoves[0]?.detonated).toBe(false);
+    expect(emptyState.ordnance).toHaveLength(1);
+  });
+
+  it('hits a ship along a torpedo path before a planet body further along the path', () => {
+    const state = createGameOrThrow(
+      SCENARIOS.biplanetary,
+      map,
+      asGameId('ORD-SHIP-BODY'),
+      findBaseHex,
+    );
+    // Mars center is (-9, -5). Put enemy at (-8, -5), torpedo at (-7, -5) moving W (-2, 0) into Mars.
+    const enemy = must(state.ships.find((s) => s.owner === 1));
+    enemy.lifecycle = 'active';
+    enemy.position = { q: -8, r: -5 };
+    enemy.velocity = { dq: 0, dr: 0 };
+    state.ordnance = [
+      {
+        id: asOrdnanceId('torp-ship-first'),
+        type: 'torpedo',
+        owner: 0,
+        sourceShipId: null,
+        position: { q: -7, r: -5 },
+        velocity: { dq: -2, dr: 0 },
+        turnsRemaining: 4,
+        lifecycle: 'active',
+        pendingGravityEffects: [],
+      },
+    ];
+    const events: MovementEvent[] = [];
+    const ordMoves: OrdnanceMovement[] = [];
+    moveOrdnance(state, 0, map, [], ordMoves, events, () => 0.99);
+
+    expect(events.some((e) => e.type === 'torpedoHit')).toBe(true);
+    expect(ordMoves[0]?.to).toEqual({ q: -8, r: -5 });
+  });
+
+  it('triggers full hex devastation when a moving ship enters a stationary enemy nuke', () => {
+    const state = createGameOrThrow(
+      SCENARIOS.biplanetary,
+      map,
+      asGameId('ORD-NUKE-DEV'),
+      findBaseHex,
+    );
+    const marsBase = must(findBaseHex(map, 'Mars'));
+    const mover = must(state.ships.find((s) => s.owner === 0));
+    mover.lifecycle = 'active';
+    mover.position = { ...marsBase };
+    const bystander = must(state.ships.find((s) => s.owner === 1));
+    bystander.lifecycle = 'landed';
+    bystander.position = { ...marsBase };
+    state.ordnance = [
+      {
+        id: asOrdnanceId('enemy-nuke'),
+        type: 'nuke',
+        owner: 1,
+        sourceShipId: null,
+        position: { ...marsBase },
+        velocity: { dq: 0, dr: 0 },
+        turnsRemaining: 4,
+        lifecycle: 'active',
+        pendingGravityEffects: [],
+      },
+      {
+        id: asOrdnanceId('other-mine'),
+        type: 'mine',
+        owner: 1,
+        sourceShipId: null,
+        position: { ...marsBase },
+        velocity: { dq: 0, dr: 0 },
+        turnsRemaining: 4,
+        lifecycle: 'active',
+        pendingGravityEffects: [],
+      },
+    ];
+    const shipMovements = [
+      {
+        shipId: mover.id,
+        from: { q: marsBase.q + 1, r: marsBase.r },
+        to: { ...marsBase },
+        path: [{ q: marsBase.q + 1, r: marsBase.r }, { ...marsBase }],
+        newVelocity: { dq: -1, dr: 0 },
+        fuelSpent: 0,
+        gravityEffects: [],
+        outcome: 'normal' as const,
+      },
+    ];
+    const events: MovementEvent[] = [];
+    moveOrdnance(state, 0, map, shipMovements, [], events, () => 0.5);
+
+    expect(mover.lifecycle).toBe('destroyed');
+    expect(bystander.lifecycle).toBe('destroyed');
+    expect(state.destroyedBases).toContain(hexKey(marsBase));
+    expect(state.ordnance).toHaveLength(0);
+  });
+
+  it('inherits ship pendingGravityEffects onto newly launched ordnance', () => {
+    const state = createGameOrThrow(
+      SCENARIOS.biplanetary,
+      map,
+      asGameId('ORD-GRAV'),
+      findBaseHex,
+    );
+    const ship = must(state.ships.find((s) => s.owner === 0));
+    ship.type = 'frigate';
+    ship.lifecycle = 'active';
+    ship.position = { q: 10, r: 10 };
+    ship.velocity = { dq: 1, dr: 0 };
+    ship.pendingGravityEffects = [
+      {
+        hex: { q: 10, r: 10 },
+        direction: 5,
+        bodyName: 'Mars',
+        strength: 'full',
+        ignored: false,
+      },
+    ];
+    state.phase = 'ordnance';
+    state.activePlayer = 0;
+    state.pendingAstrogationOrders = [
+      { shipId: ship.id, burn: null, overload: null },
+    ];
+
+    const result = processOrdnance(
+      state,
+      0,
+      [
+        {
+          shipId: ship.id,
+          ordnanceType: 'torpedo',
+          torpedoAccel: null,
+          torpedoAccelSteps: null,
+        },
+      ],
+      map,
+      () => 0.5,
+    );
+    expect('error' in result).toBe(false);
+    if ('error' in result) return;
+    const launched = result.engineEvents.find(
+      (e) => e.type === 'ordnanceLaunched',
+    );
+    expect(launched?.type).toBe('ordnanceLaunched');
+    if (launched?.type === 'ordnanceLaunched') {
+      expect(launched.pendingGravityEffects).toHaveLength(1);
+      expect(launched.pendingGravityEffects[0].direction).toBe(5);
+    }
+    // Ordnance deflected by inherited pending gravity (dir 5 = (0,1)):
+    // (10,10) + vel(1,0) + grav(0,1) = (11,11).
+    expect(result.ordnanceMovements[0]?.to).toEqual({ q: 11, r: 11 });
+  });
+
+  it('treats NW and SE ordnance body hexside grazes symmetrically', () => {
+    const makeGrazeState = (
+      position: { q: number; r: number },
+      velocity: { dq: number; dr: number },
+    ) => {
+      const state = createGameOrThrow(
+        SCENARIOS.biplanetary,
+        map,
+        asGameId('ORD-SYM'),
+        findBaseHex,
+      );
+      for (const s of state.ships) {
+        s.position = { q: 20, r: 20 };
+        s.lifecycle = 'active';
+      }
+      state.ordnance = [
+        {
+          id: asOrdnanceId('torp-sym'),
+          type: 'torpedo',
+          owner: 0,
+          sourceShipId: null,
+          position,
+          velocity,
+          turnsRemaining: 4,
+          lifecycle: 'active',
+          pendingGravityEffects: [],
+        },
+      ];
+      return state;
+    };
+
+    const nwState = makeGrazeState({ q: -10, r: -4 }, { dq: 1, dr: -2 });
+    const seState = makeGrazeState({ q: -8, r: -6 }, { dq: -1, dr: 2 });
+    const nwMoves: OrdnanceMovement[] = [];
+    const seMoves: OrdnanceMovement[] = [];
+    moveOrdnance(nwState, 0, map, [], nwMoves, [], () => 0.5);
+    moveOrdnance(seState, 0, map, [], seMoves, [], () => 0.5);
+
+    expect(nwMoves[0]?.detonated).toBe(false);
+    expect(seMoves[0]?.detonated).toBe(false);
+  });
+
+  it('allows D1 orbital bases to enter ordnance phase while blocking surrendered ships', () => {
+    const state = createGameOrThrow(
+      SCENARIOS.biplanetary,
+      map,
+      asGameId('ORD-D1'),
+      findBaseHex,
+    );
+    state.ships = [
+      {
+        ...state.ships[0],
+        id: asShipId('ob1'),
+        type: 'orbitalBase',
+        owner: 0,
+        lifecycle: 'active',
+        baseStatus: 'emplaced',
+        damage: { disabledTurns: 1 },
+      },
+    ];
+    state.activePlayer = 0;
+    expect(shouldEnterOrdnancePhase(state, map)).toBe(true);
+
+    state.ships[0].control = 'surrendered';
+    expect(shouldEnterOrdnancePhase(state, map)).toBe(false);
   });
 });

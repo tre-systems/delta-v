@@ -114,6 +114,12 @@ export const createCamera = (): Camera => {
     },
 
     shake: (intensity: number, decay = 4): void => {
+      if (
+        typeof window !== 'undefined' &&
+        window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+      ) {
+        return;
+      }
       p.shakeIntensity = intensity;
       p.shakeDecay = decay;
     },
@@ -141,7 +147,7 @@ export const createCamera = (): Camera => {
       const h = maxY - minY + padding * 2;
       const zx = p.canvasW / w;
       const zy = p.canvasH / h;
-      c.targetZoom = Math.min(zx, zy, c.maxZoom);
+      c.targetZoom = clamp(Math.min(zx, zy), c.minZoom, c.maxZoom);
     },
 
     zoomAt: (sx: number, sy: number, factor: number): void => {
@@ -220,6 +226,15 @@ const frameOnShips = (
     maxY = Math.max(maxY, p.y);
   }
   camera.frameBounds(minX, maxX, minY, maxY, padding);
+  if (camera.targetZoom < MIN_FRAME_ZOOM && ships.length > 1) {
+    // Spread-out fleet would zoom below MIN_FRAME_ZOOM and leave ships off-screen
+    // around an empty midpoint; center cleanly on the lead ship instead.
+    const lead = hexToPixel(ships[0].position, hexSize);
+    camera.targetX = lead.x;
+    camera.targetY = lead.y;
+    camera.targetZoom = MIN_FRAME_ZOOM;
+    return;
+  }
   camera.targetZoom = Math.max(
     MIN_FRAME_ZOOM,
     Math.min(MAX_FRAME_ZOOM, camera.targetZoom),

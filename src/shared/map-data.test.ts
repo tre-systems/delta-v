@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { must } from './assert';
-import { hexKey } from './hex';
+import { hexDistance, hexKey, hexRing } from './hex';
 import {
   bodyHasGravity,
   buildSolarSystemMap,
@@ -61,8 +61,8 @@ describe('buildSolarSystemMap', () => {
       Mars: { q: -9, r: -5 },
       Ceres: { q: -7, r: -10 },
       Jupiter: { q: -1, r: -18 },
-      Io: { q: -1, r: -15 },
-      Callisto: { q: -4, r: -16 },
+      Io: { q: -1, r: -14 },
+      Callisto: { q: -5, r: -16 },
       Ganymede: { q: 3, r: -21 },
     });
   });
@@ -82,8 +82,9 @@ describe('buildSolarSystemMap', () => {
     const asteroids = [...map.hexes.entries()].filter(
       ([, h]) => h.terrain === 'asteroid',
     );
-    expect(asteroids.length).toBe(64);
+    expect(asteroids.length).toBe(63);
     expect(asteroids.map(([key]) => key)).toContain('6,-16');
+    expect(asteroids.map(([key]) => key)).not.toContain('4,-6');
   });
   it('includes the clandestine base inside the eastern dense field', () => {
     const clandestineHex = must(map.hexes.get(hexKey({ q: 6, r: -16 })));
@@ -227,22 +228,52 @@ describe('SCENARIOS', () => {
     const liner = s.players[0].ships.find((sh) => sh.type === 'liner');
     expect(liner?.initialPassengers).toBeGreaterThan(0);
   });
-  it('evacuation is a passenger-rescue sprint (transport + mixed escort vs corsair)', () => {
+  it('evacuation is a passenger-rescue escort (transport + mixed escort vs corsair)', () => {
     const s = SCENARIOS.evacuation;
     expect(s.players[0].targetBody).toBe('Terra');
-    expect(s.players[0].homeBody).toBe('Luna');
+    expect(s.players[0].homeBody).toBe('Ceres');
     expect(s.rules?.passengerRescueEnabled).toBe(true);
     expect(s.rules?.targetWinRequiresPassengers).toBe(true);
     const t = s.players[0].ships.find((sh) => sh.type === 'transport');
     expect(t?.initialPassengers).toBeGreaterThan(0);
-    expect(t?.position).toEqual(getBodyOffset('Luna', 0, -1));
+    expect(t?.position).toEqual(getBodyOffset('Ceres', 0, 1));
     expect(
       s.players[0].ships.filter((sh) => sh.type === 'corvette'),
     ).toHaveLength(1);
     expect(s.players[0].ships.some((sh) => sh.type === 'frigate')).toBe(true);
     expect(s.players[1].ships[0]?.type).toBe('corsair');
-    expect(s.players[1].ships[0]?.position).toEqual(
-      getBodyOffset('Terra', -2, -2),
-    );
+    expect(s.players[1].ships[0]?.position).toEqual({ q: 0, r: -8 });
+  });
+});
+describe('Wave 1B map layout invariants', () => {
+  it('keeps Terra NW gravity ring (4, -6) clear of asteroids', () => {
+    const hex = must(map.hexes.get(hexKey({ q: 4, r: -6 })));
+    expect(hex.terrain).toBe('space');
+    expect(hex.gravity?.bodyName).toBe('Terra');
+  });
+
+  it('places Io and Callisto at distance >= 4 from Jupiter with intact 6-hex gravity rings', () => {
+    const jupiter = must(map.bodies.find((b) => b.name === 'Jupiter'));
+    for (const moonName of ['Io', 'Callisto'] as const) {
+      const moon = must(map.bodies.find((b) => b.name === moonName));
+      expect(hexDistance(moon.center, jupiter.center)).toBeGreaterThanOrEqual(
+        4,
+      );
+      const ring = hexRing(moon.center, 1);
+      expect(ring).toHaveLength(6);
+      for (const coord of ring) {
+        const ringHex = map.hexes.get(hexKey(coord));
+        expect(ringHex?.gravity?.bodyName).toBe(moonName);
+        expect(ringHex?.body).toBeUndefined();
+      }
+    }
+  });
+
+  it('never places parent gravity arrows on any body surface hex', () => {
+    for (const [, hex] of map.hexes) {
+      if (hex.body) {
+        expect(hex.gravity).toBeUndefined();
+      }
+    }
   });
 });

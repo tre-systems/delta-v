@@ -50,9 +50,8 @@ import {
   purgeMatchScopedStorage,
 } from './archive';
 import {
-  AGENT_AUTOPLAY_TIMEOUT_MS,
-  BOT_THINK_TIME_MS,
   buildBotAction,
+  resolveAutoplayTarget,
   SERVER_AGENT_AI_DIFFICULTY,
 } from './bot';
 import {
@@ -247,19 +246,6 @@ export class GameDO extends DurableObject<Env> {
     return roomConfig?.players?.[playerId]?.kind === 'agent';
   }
 
-  private async getAgentAutoplayDelayMs(
-    playerId: 0 | 1,
-  ): Promise<number | null> {
-    const roomConfig = await this.getRoomConfig();
-    const player = roomConfig?.players?.[playerId];
-    if (player?.kind !== 'agent') {
-      return null;
-    }
-    return isOfficialQuickMatchBotPlayerKey(player.playerKey)
-      ? BOT_THINK_TIME_MS
-      : AGENT_AUTOPLAY_TIMEOUT_MS;
-  }
-
   private async shouldTrackDisconnectForPlayer(
     playerId: PlayerId,
   ): Promise<boolean> {
@@ -375,8 +361,8 @@ export class GameDO extends DurableObject<Env> {
     // matchCreatedAt, checkpoint). An abandoned room previously kept
     // these forever — ~1–2 KB per DO, unbounded across rooms that never
     // reach gameOver. Completed matches have already been mirrored to
-    // R2 + D1 by scheduleArchiveCompletedMatch, so purging DO storage
-    // here doesn't strip data from anywhere else.
+    // R2 + D1 by archiveCompletedMatch / scheduleArchiveCompletedMatch,
+    // so purging DO storage here doesn't strip data from anywhere else.
     if (latestGameId) {
       await Promise.all([
         purgeMatchScopedStorage(this.storage, latestGameId),
@@ -470,10 +456,8 @@ export class GameDO extends DurableObject<Env> {
       return;
     }
 
-    const delayMs = await this.getAgentAutoplayDelayMs(
-      state.activePlayer as 0 | 1,
-    );
-    if (delayMs === null) {
+    const target = resolveAutoplayTarget(state, await this.getRoomConfig());
+    if (!target) {
       await this.clearBotTurnMarker();
       await this.rescheduleAlarm();
       return;
@@ -481,7 +465,7 @@ export class GameDO extends DurableObject<Env> {
 
     await this.storage.put(
       GAME_DO_STORAGE_KEYS.botTurnAt,
-      Date.now() + delayMs,
+      Date.now() + target.delayMs,
     );
     await this.rescheduleAlarm();
   }
@@ -575,7 +559,7 @@ export class GameDO extends DurableObject<Env> {
       msg,
       this.gameStateActionHandlers,
       (action, onSuccess, preCheck) =>
-        this.runGameStateAction(socket, action, onSuccess, preCheck),
+        this.runGameStateAction(socket, playerId, action, onSuccess, preCheck),
       this.idempotencyCache,
     );
   }
@@ -835,16 +819,19 @@ export class GameDO extends DurableObject<Env> {
       return;
     }
 
-    const playerId = gameState.activePlayer;
+    const roomConfig = await this.getRoomConfig();
+    const target = resolveAutoplayTarget(gameState, roomConfig);
 
-    if (!(await this.isAgentSeat(playerId as 0 | 1))) {
+    if (!target) {
       await this.rescheduleAlarm();
       return;
     }
 
+    const playerId = target.playerId;
+
     const rng = await this.getActionRng();
     const action = buildBotAction(
-      gameState,
+      filterStateForPlayer(gameState, playerId),
       playerId,
       this.map,
       SERVER_AGENT_AI_DIFFICULTY,
@@ -856,7 +843,6 @@ export class GameDO extends DurableObject<Env> {
       return;
     }
 
-    const roomConfig = await this.getRoomConfig();
     const activePlayer = roomConfig?.players[playerId];
     reportLifecycleEvent(
       { db: this.env.DB, waitUntil: (p) => this.waitUntil(p) },
@@ -906,6 +892,7 @@ export class GameDO extends DurableObject<Env> {
     },
   >(
     ws: WebSocket,
+    playerId: PlayerId,
     action: (
       gameState: GameState,
     ) => Success | EngineFailure | Promise<Success | EngineFailure>,
@@ -917,6 +904,7 @@ export class GameDO extends DurableObject<Env> {
   ): Promise<void> {
     await runGameStateAction(
       {
+        playerId,
         getCurrentGameState: () => this.getCurrentGameState(),
         getGameCode: () => this.getGameCode(),
         reportEngineError: (code, phase, turn, err) =>
@@ -1141,12 +1129,15 @@ export class GameDO extends DurableObject<Env> {
     );
   }
 
-  private async handleRematch(playerId: PlayerId, _ws: WebSocket) {
+  private async handleRematch(playerId: PlayerId, ws: WebSocket) {
     await handleRematchRequest(
       {
         storage: this.storage,
+        getCurrentGameState: () => this.getCurrentGameState(),
         initGame: () => this.initGame(),
         broadcast: (msg) => this.broadcast(msg),
+        sendError: (message, code) =>
+          this.send(ws, { type: 'error', message, code }),
         getRequiredVotes: async () =>
           getRequiredRematchVotes(await this.getRoomConfig()),
       },
@@ -1161,6 +1152,7 @@ export class GameDO extends DurableObject<Env> {
   ) {
     const primary = primaryMessage ?? toStateUpdateMessage(state);
     const hasHiddenInfo =
+      state.pendingAstrogationOrders !== null ||
       state.scenarioRules.hiddenIdentityInspection ||
       state.ships.some((ship) => ship.identity && !ship.identity.revealed);
 

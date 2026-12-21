@@ -149,9 +149,11 @@ describe('renderer course helpers', () => {
 
     expect(previews[0]).toMatchObject({
       lineDash: [],
-      fuelCostLabel: null,
+      fuelCostLabel: expect.objectContaining({ text: '-1F' }),
     });
-    expect(previews[0].overloadMarkers).toHaveLength(6);
+    // Excludes the drift hex and 2 adjacent 1-burn ring hexes, leaving 3 valid
+    // outer overload markers that do not collide with the primary burn ring.
+    expect(previews[0].overloadMarkers).toHaveLength(3);
   });
 
   it('marks weak gravity toggles as ignored when chosen', () => {

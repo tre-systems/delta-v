@@ -91,6 +91,13 @@ export const processFleetReady = (
         return { cost: acc.cost + SHIP_STATS.orbitalBase.cost };
       }
 
+      if ((purchase.shipType as string) === 'orbitalBase') {
+        return engineFailure(
+          ErrorCode.NOT_ALLOWED,
+          'Orbital bases must be purchased as orbital base cargo, not standalone ships',
+        );
+      }
+
       const stats = SHIP_STATS[purchase.shipType];
 
       if (!stats) {

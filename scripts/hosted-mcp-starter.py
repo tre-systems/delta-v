@@ -60,14 +60,17 @@ class HostedMcpClient:
         self.player_key = player_key
         self.agent_token = self._issue_agent_token()
         self.request_id = 0
-        self.initialize()
 
-    def _headers(self) -> dict[str, str]:
-        return {
+    def _headers(self, method: str, name: str | None = None) -> dict[str, str]:
+        headers = {
             "Authorization": f"Bearer {self.agent_token}",
             "Accept": "application/json, text/event-stream",
             "MCP-Protocol-Version": "2026-07-28",
+            "MCP-Method": method,
         }
+        if name:
+            headers["MCP-Name"] = name
+        return headers
 
     def _issue_agent_token(self) -> str:
         issued = post_json(
@@ -82,16 +85,28 @@ class HostedMcpClient:
             raise RuntimeError(f"agent-token issuance failed: {issued}")
         return token
 
-    def _rpc(self, method: str, params: dict | None = None) -> dict:
+    def _rpc(self, method: str, params: dict | None = None, name: str | None = None) -> dict:
         self.request_id += 1
+        rpc_params = dict(params or {})
+        rpc_params["_meta"] = {
+            "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+            "io.modelcontextprotocol/clientInfo": {
+                "name": "delta-v-hosted-mcp-starter",
+                "version": "1.0",
+            },
+            "io.modelcontextprotocol/clientCapabilities": {},
+        }
         payload = {
             "jsonrpc": "2.0",
             "id": self.request_id,
             "method": method,
+            "params": rpc_params,
         }
-        if params is not None:
-            payload["params"] = params
-        response = post_json(self.mcp_url, payload, headers=self._headers())
+        response = post_json(
+            self.mcp_url,
+            payload,
+            headers=self._headers(method, name),
+        )
         if "error" in response:
             raise RuntimeError(f"MCP {method} failed: {response['error']}")
         result = response.get("result", {})
@@ -99,23 +114,11 @@ class HostedMcpClient:
             raise RuntimeError(f"MCP {method} rejected: {result}")
         return result.get("structuredContent", result)
 
-    def initialize(self) -> None:
-        self._rpc(
-            "initialize",
-            {
-                "protocolVersion": "2026-07-28",
-                "capabilities": {},
-                "clientInfo": {
-                    "name": "delta-v-hosted-mcp-starter",
-                    "version": "1.0",
-                },
-            },
-        )
-
     def call_tool(self, name: str, arguments: dict | None = None) -> dict:
         return self._rpc(
             "tools/call",
             {"name": name, "arguments": arguments or {}},
+            name=name,
         )
 
 

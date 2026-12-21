@@ -18,15 +18,34 @@ export const deriveGameStartClientState = (
   state: GameState,
   playerId: number,
 ): ClientState => {
-  if (state.phase === 'fleetBuilding') {
-    return 'playing_fleetBuilding';
+  switch (state.phase) {
+    case 'waiting':
+      return 'waitingForOpponent';
+    case 'fleetBuilding':
+      return 'playing_fleetBuilding';
+    case 'gameOver':
+      return 'gameOver';
+    case 'astrogation':
+      return playerId < 0 || state.activePlayer !== playerId
+        ? 'playing_opponentTurn'
+        : 'playing_astrogation';
+    case 'ordnance':
+      return playerId < 0 || state.activePlayer !== playerId
+        ? 'playing_opponentTurn'
+        : 'playing_ordnance';
+    case 'logistics':
+      return playerId < 0 || state.activePlayer !== playerId
+        ? 'playing_opponentTurn'
+        : 'playing_logistics';
+    case 'combat':
+      return playerId < 0 || state.activePlayer !== playerId
+        ? 'playing_opponentTurn'
+        : 'playing_combat';
+    default: {
+      const _exhaustive: never = state.phase;
+      return _exhaustive;
+    }
   }
-  if (playerId < 0) {
-    return 'playing_opponentTurn';
-  }
-  return state.activePlayer === playerId
-    ? 'playing_astrogation'
-    : 'playing_opponentTurn';
 };
 
 export const getReconnectDelayMs = (attempt: number): number =>

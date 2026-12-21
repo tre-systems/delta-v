@@ -1,6 +1,7 @@
 // HMAC-signed token helpers (agentToken & matchToken) and signing secret resolution.
 // Format: <base64url(payload)>.<base64url(HMAC-SHA256 signature)>.
 
+import { isOfficialQuickMatchBotPlayerKey } from '../../shared/player';
 import { fromBase64Url, sha256Hex, toBase64Url } from '../crypto';
 import type { Env } from '../env';
 
@@ -180,7 +181,9 @@ export const isValidAgentPlayerKey = (raw: unknown): raw is string =>
   raw.length <= 64 &&
   /^[A-Za-z0-9_-]+$/.test(raw) &&
   raw.startsWith('agent_') &&
-  !raw.startsWith('agent_oauth_');
+  !raw.startsWith('agent_oauth_') &&
+  !raw.startsWith('agent_devqm_') &&
+  !isOfficialQuickMatchBotPlayerKey(raw);
 
 // --- Per-match credential token (4h default) ---
 

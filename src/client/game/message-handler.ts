@@ -124,8 +124,7 @@ const applyGameStartPlan = (
   deps.resetTurnTelemetry();
   deps.renderer.clearTrails();
   deps.ui.log.clear();
-  deps.ui.log.setChatEnabled(true);
-  deps.logScenarioBriefing();
+  deps.ui.log.setChatEnabled(deps.ctx.playerId >= 0);
 
   // Batch the game-state write and the FSM transition together so that
   // reactive effects (renderer update, UI visibility) fire only once,
@@ -135,7 +134,13 @@ const applyGameStartPlan = (
     deps.applyGameState(state);
     deps.setState(plan.nextState);
   });
-  if (shouldShowBriefing) {
+  deps.logScenarioBriefing();
+  if (state.phase === 'gameOver' && state.outcome) {
+    deps.showGameOverOutcome(
+      state.outcome.winner === deps.ctx.playerId,
+      state.outcome.reason,
+    );
+  } else if (shouldShowBriefing) {
     deps.showScenarioBriefing(state, deps.ctx.playerId as PlayerId);
   }
 };
@@ -180,6 +185,22 @@ const applyActionRejectedPlan = (
           : plan.message;
   deps.ui.log.logText(hint, 'log-system');
   playInvalid();
+
+  if (plan.state) {
+    deps.applyGameState(plan.state);
+    if (plan.state.phase === 'gameOver') {
+      if (plan.state.outcome) {
+        deps.showGameOverOutcome(
+          plan.state.outcome.winner === deps.ctx.playerId,
+          plan.state.outcome.reason,
+        );
+      } else {
+        deps.setState('gameOver');
+      }
+    } else if (plan.shouldTransition) {
+      deps.transitionToPhase();
+    }
+  }
 };
 
 const applyOpponentStatusPlan = (
@@ -327,7 +348,12 @@ export const handleServerMessage = (
       return;
     case 'chat': {
       const isOwn = plan.playerId === deps.ctx.playerId;
-      const label = isOwn ? 'You' : 'Opponent';
+      const label =
+        deps.ctx.playerId < 0
+          ? `Player ${plan.playerId + 1}`
+          : isOwn
+            ? 'You'
+            : 'Opponent';
       deps.ui.log.logText(
         `${label}: ${plan.text}`,
         isOwn ? 'log-chat' : 'log-chat-opponent',

@@ -17,6 +17,7 @@ import {
   checkInspection,
   checkOrbitalBaseResupply,
   checkRamming,
+  shipEscapeWinsAtCurrentPosition,
 } from './victory';
 
 let map: SolarSystemMap;
@@ -292,9 +293,9 @@ describe('checkImmediateVictory', () => {
     state.players[0].visitedBodies = [
       ...(state.scenarioRules.checkpointBodies ?? []),
     ];
-    // Land at home body (Luna for player 0)
+    // Land at home body (Terra for player 0)
     ship.lifecycle = 'landed';
-    const homeBase = must(findBaseHex(map, 'Luna'));
+    const homeBase = must(findBaseHex(map, state.players[0].homeBody));
     ship.position = homeBase;
     checkImmediateVictory(state, map);
     expect(state.outcome?.winner).toBe(0);
@@ -970,5 +971,101 @@ describe('applyDetection', () => {
     }
     applyDetection(state, map);
     expect(ship.detected).toBe(true);
+  });
+});
+
+describe('Wave 1B Escape victory, surrender, and startingPlayer turn counter fixes', () => {
+  it('credits originalOwner when a captured fugitive transport is destroyed', () => {
+    const solarMap = buildSolarSystemMap();
+    const state = createGameOrThrow(
+      SCENARIOS.escape,
+      solarMap,
+      asGameId('ESC-CAP-DEST'),
+      findBaseHex,
+    );
+    const fugitive = must(state.ships.find((s) => s.identity?.hasFugitives));
+    // Enforcer (player 1) captured the Pilgrim (player 0) fugitive transport, then it was destroyed.
+    fugitive.owner = 1;
+    fugitive.control = 'captured';
+    fugitive.lifecycle = 'destroyed';
+
+    // Without moral victory, Enforcers (1) win — not Pilgrims!
+    state.escapeMoralVictoryAchieved = false;
+    checkGameEnd(state, solarMap);
+    expect(state.outcome?.winner).toBe(1);
+
+    // With moral victory, Pilgrims (originalOwner 0) win — not Enforcers!
+    const moralState = createGameOrThrow(
+      SCENARIOS.escape,
+      solarMap,
+      asGameId('ESC-CAP-MORAL'),
+      findBaseHex,
+    );
+    const moralFugitive = must(
+      moralState.ships.find((s) => s.identity?.hasFugitives),
+    );
+    moralFugitive.owner = 1;
+    moralFugitive.control = 'captured';
+    moralFugitive.lifecycle = 'destroyed';
+    moralState.escapeMoralVictoryAchieved = true;
+    checkGameEnd(moralState, solarMap);
+    expect(moralState.outcome?.winner).toBe(0);
+  });
+
+  it('prevents decoy transports from winning by escaping after the fugitive is captured', () => {
+    const solarMap = buildSolarSystemMap();
+    const state = createGameOrThrow(
+      SCENARIOS.escape,
+      solarMap,
+      asGameId('ESC-DECOY'),
+      findBaseHex,
+    );
+    const fugitive = must(state.ships.find((s) => s.identity?.hasFugitives));
+    const decoy = must(
+      state.ships.find((s) => s.owner === 0 && !s.identity?.hasFugitives),
+    );
+    // Capture fugitive so player 0 no longer owns any hasFugitives ship.
+    fugitive.owner = 1;
+    fugitive.control = 'captured';
+    // Move decoy beyond northern escape edge.
+    decoy.position = { q: 0, r: solarMap.bounds.minR - 5 };
+
+    expect(shipEscapeWinsAtCurrentPosition(state, decoy, solarMap)).toBe(false);
+    checkImmediateVictory(state, solarMap);
+    expect(state.outcome).toBeNull();
+  });
+
+  it('ends Escape games when one side surrenders or is eliminated', () => {
+    const solarMap = buildSolarSystemMap();
+    const state = createGameOrThrow(
+      SCENARIOS.escape,
+      solarMap,
+      asGameId('ESC-SURR'),
+      findBaseHex,
+    );
+    for (const ship of state.ships) {
+      if (ship.owner === 1) {
+        ship.control = 'surrendered';
+      }
+    }
+    checkGameEnd(state, solarMap);
+    expect(state.outcome?.winner).toBe(0);
+  });
+
+  it('increments turnNumber when returning to startingPlayer (including startingPlayer === 1)', () => {
+    const state = setupState();
+    state.startingPlayer = 1;
+    state.activePlayer = 1;
+    state.turnNumber = 1;
+
+    // Player 1 -> Player 0 stays Turn 1.
+    advanceTurn(state);
+    expect(state.activePlayer).toBe(0);
+    expect(state.turnNumber).toBe(1);
+
+    // Player 0 -> Player 1 (back to startingPlayer) increments to Turn 2.
+    advanceTurn(state);
+    expect(state.activePlayer).toBe(1);
+    expect(state.turnNumber).toBe(2);
   });
 });

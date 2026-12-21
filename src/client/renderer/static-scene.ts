@@ -18,6 +18,7 @@ export interface StaticSceneLayer {
   ctx: LayerContext;
   width: number;
   height: number;
+  dpr: number;
   key: string | null;
 }
 
@@ -30,21 +31,24 @@ export const invalidateStaticSceneLayer = (
 export const createStaticSceneLayer = (
   width: number,
   height: number,
+  dpr = 1,
 ): StaticSceneLayer | null => {
+  const pixelWidth = Math.max(1, Math.round(width * dpr));
+  const pixelHeight = Math.max(1, Math.round(height * dpr));
   if (typeof OffscreenCanvas !== 'undefined') {
-    const canvas = new OffscreenCanvas(width, height);
+    const canvas = new OffscreenCanvas(pixelWidth, pixelHeight);
     const ctx = canvas.getContext('2d');
     if (ctx) {
-      return { canvas, ctx, width, height, key: null };
+      return { canvas, ctx, width, height, dpr, key: null };
     }
   }
   if (typeof document !== 'undefined') {
     const canvas = document.createElement('canvas');
-    canvas.width = width;
-    canvas.height = height;
+    canvas.width = pixelWidth;
+    canvas.height = pixelHeight;
     const ctx = canvas.getContext('2d');
     if (ctx) {
-      return { canvas, ctx, width, height, key: null };
+      return { canvas, ctx, width, height, dpr, key: null };
     }
   }
   return null;
@@ -57,14 +61,17 @@ export const computeStaticSceneLayerKey = (input: {
   now: number;
   width: number;
   height: number;
+  dpr?: number;
 }): string | null => {
   if (!input.map) return null;
   const bodyAnimationBucket = Math.floor(input.now / 250);
   const destroyedAsteroids =
     input.gameState?.destroyedAsteroids.join('|') ?? '';
+  const dpr = input.dpr ?? 1;
   return [
     input.width,
     input.height,
+    dpr.toFixed(2),
     input.camera.x.toFixed(2),
     input.camera.y.toFixed(2),
     input.camera.zoom.toFixed(4),
@@ -78,6 +85,7 @@ const repaintStaticLayer = (
   input: {
     width: number;
     height: number;
+    dpr: number;
     camera: Camera;
     map: SolarSystemMap;
     gameState: GameState | null;
@@ -87,7 +95,7 @@ const repaintStaticLayer = (
   },
 ): void => {
   const lctx = layer.ctx as CanvasRenderingContext2D;
-  lctx.setTransform(1, 0, 0, 1, 0, 0);
+  lctx.setTransform(input.dpr, 0, 0, input.dpr, 0, 0);
   lctx.clearRect(0, 0, input.width, input.height);
   lctx.save();
   input.camera.applyTransform(lctx);
@@ -124,6 +132,7 @@ export const drawStaticSceneWithCache = (input: {
   now: number;
   width: number;
   height: number;
+  dpr?: number;
   camera: Camera;
   map: SolarSystemMap;
   gameState: GameState | null;
@@ -131,6 +140,7 @@ export const drawStaticSceneWithCache = (input: {
   hexSize: number;
 }): boolean => {
   if (input.width <= 0 || input.height <= 0) return false;
+  const dpr = input.dpr ?? 1;
 
   const key = computeStaticSceneLayerKey({
     map: input.map,
@@ -139,12 +149,18 @@ export const drawStaticSceneWithCache = (input: {
     now: input.now,
     width: input.width,
     height: input.height,
+    dpr,
   });
   if (key === null) return false;
 
   let layer = input.layerRef.layer;
-  if (!layer || layer.width !== input.width || layer.height !== input.height) {
-    layer = createStaticSceneLayer(input.width, input.height);
+  if (
+    !layer ||
+    layer.width !== input.width ||
+    layer.height !== input.height ||
+    layer.dpr !== dpr
+  ) {
+    layer = createStaticSceneLayer(input.width, input.height, dpr);
     input.layerRef.layer = layer;
   }
   if (!layer) return false;
@@ -153,6 +169,7 @@ export const drawStaticSceneWithCache = (input: {
     repaintStaticLayer(layer, {
       width: input.width,
       height: input.height,
+      dpr,
       camera: input.camera,
       map: input.map,
       gameState: input.gameState,
@@ -162,6 +179,12 @@ export const drawStaticSceneWithCache = (input: {
     });
     layer.key = key;
   }
-  input.mainCtx.drawImage(layer.canvas as CanvasImageSource, 0, 0);
+  input.mainCtx.drawImage(
+    layer.canvas as CanvasImageSource,
+    0,
+    0,
+    input.width,
+    input.height,
+  );
   return true;
 };

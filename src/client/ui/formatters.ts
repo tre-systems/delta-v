@@ -33,6 +33,21 @@ const getShipName = (ship: Ship | null, fallback: string): string => {
   return ship ? (SHIP_STATS[ship.type]?.name ?? ship.type) : fallback;
 };
 
+const getOwnedShipName = (
+  ship: Ship | null,
+  fallback: string,
+  viewerPlayerId: PlayerId | -1,
+): string => {
+  const baseName = getShipName(ship, fallback);
+  if (!ship) return baseName;
+  if (viewerPlayerId < 0) {
+    return `P${ship.owner + 1} ${baseName}`;
+  }
+  return ship.owner === viewerPlayerId
+    ? `Your ${baseName}`
+    : `Enemy ${baseName}`;
+};
+
 // Renders unlimited fuel/cargo amounts (torch drives, orbital bases) as the
 // infinity symbol instead of the finite sentinel they are stored as.
 export const formatCapacity = (value: number): string =>
@@ -242,6 +257,7 @@ export const formatMovementEventEntry = (
 const getCombatAttackerDescription = (
   result: CombatResult,
   ships: Ship[],
+  viewerPlayerId: PlayerId | -1,
 ): string => {
   if (result.attackType === 'baseDefense') {
     return 'Planetary Base';
@@ -259,7 +275,7 @@ const getCombatAttackerDescription = (
     .map((id) => {
       const ship = ships.find((candidate) => candidate.id === id) ?? null;
 
-      return getShipName(ship, id);
+      return getOwnedShipName(ship, id, viewerPlayerId);
     })
     .filter((name, index, values) => values.indexOf(name) === index);
 
@@ -269,7 +285,7 @@ const getCombatAttackerDescription = (
 export const formatCombatResultEntries = (
   result: CombatResult,
   ships: Ship[],
-  playerId: PlayerId,
+  playerId: PlayerId | -1,
 ): LogEntryView[] => {
   const entries: LogEntryView[] = [];
 
@@ -281,7 +297,7 @@ export const formatCombatResultEntries = (
   const targetName =
     result.targetType === 'ordnance'
       ? 'nuke'
-      : getShipName(target, result.targetId);
+      : getOwnedShipName(target, result.targetId, playerId);
 
   const isPlayerTarget = target?.owner === playerId;
 
@@ -315,7 +331,7 @@ export const formatCombatResultEntries = (
     const modText = mods.length > 0 ? ` (${mods.join(', ')})` : '';
 
     entries.push({
-      text: `${getCombatAttackerDescription(result, ships)} fired on ${targetName} [Odds: ${result.odds}${modText}] -> Roll: ${result.dieRoll} -> ${formatDamageResult(result.damageType, result.disabledTurns)}`,
+      text: `${getCombatAttackerDescription(result, ships, playerId)} fired on ${targetName} [Odds: ${result.odds}${modText}] -> Roll: ${result.dieRoll} -> ${formatDamageResult(result.damageType, result.disabledTurns)}`,
       className,
     });
   }
@@ -325,7 +341,7 @@ export const formatCombatResultEntries = (
       ships.find((ship) => ship.id === result.counterattack?.targetId) ?? null;
 
     entries.push({
-      text: `  Target returned fire on ${getShipName(counterTarget, result.counterattack.targetId)}: ${formatDamageResult(result.counterattack.damageType, result.counterattack.disabledTurns)}`,
+      text: `  Target returned fire on ${getOwnedShipName(counterTarget, result.counterattack.targetId, playerId)}: ${formatDamageResult(result.counterattack.damageType, result.counterattack.disabledTurns)}`,
       className:
         result.counterattack.damageType === 'eliminated'
           ? 'log-eliminated'

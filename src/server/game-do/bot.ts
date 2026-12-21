@@ -7,11 +7,13 @@ import {
   aiOrdnance,
   buildAIFleetPurchases,
 } from '../../shared/ai';
+import { isOfficialQuickMatchBotPlayerKey } from '../../shared/player';
 import type {
   GameState,
   PlayerId,
   SolarSystemMap,
 } from '../../shared/types/domain';
+import type { RoomConfig } from '../protocol';
 import type { GameStateActionMessage } from './actions';
 
 const buildIdleAstrogationOrders = (
@@ -44,6 +46,54 @@ export { AGENT_AUTOPLAY_TIMEOUT_MS };
 
 /** Default for server-scheduled agent seats (matches single-player / lobby). */
 export const SERVER_AGENT_AI_DIFFICULTY: AIDifficulty = 'normal';
+
+export interface AutoplayTarget {
+  playerId: PlayerId;
+  delayMs: number;
+}
+
+const getSeatAutoplayDelayMs = (
+  roomConfig: RoomConfig,
+  seat: PlayerId,
+): number | null => {
+  const player = roomConfig.players?.[seat];
+  if (player?.kind !== 'agent') {
+    return null;
+  }
+  return isOfficialQuickMatchBotPlayerKey(player.playerKey)
+    ? BOT_THINK_TIME_MS
+    : AGENT_AUTOPLAY_TIMEOUT_MS;
+};
+
+// Identify which agent/bot seat should be scheduled or executed by the server
+// autoplayer. During simultaneous `fleetBuilding`, both seats submit
+// `fleetReady` while `activePlayer` remains 0, so we pick the unready agent
+// seat with the shortest autoplay delay (Official Bot before external agent)
+// and skip seats that already readied up.
+export const resolveAutoplayTarget = (
+  state: GameState,
+  roomConfig: RoomConfig | null,
+): AutoplayTarget | null => {
+  if (state.phase === 'gameOver' || state.phase === 'waiting' || !roomConfig) {
+    return null;
+  }
+
+  if (state.phase === 'fleetBuilding') {
+    let best: AutoplayTarget | null = null;
+    for (const seat of [0, 1] as const) {
+      if (state.players[seat]?.ready) continue;
+      const delayMs = getSeatAutoplayDelayMs(roomConfig, seat);
+      if (delayMs === null) continue;
+      if (best === null || delayMs < best.delayMs) {
+        best = { playerId: seat, delayMs };
+      }
+    }
+    return best;
+  }
+
+  const delayMs = getSeatAutoplayDelayMs(roomConfig, state.activePlayer);
+  return delayMs === null ? null : { playerId: state.activePlayer, delayMs };
+};
 
 export const buildBotAction = (
   state: GameState,

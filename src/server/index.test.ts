@@ -1074,7 +1074,9 @@ describe('server index worker', () => {
     await Promise.all(ctx.waitUntil.mock.calls.map(([promise]) => promise));
 
     expect(archiveDelete).toHaveBeenCalledWith([`matches/${oldGameId}.json`]);
-    expect(prepareFn).toHaveBeenCalledWith('DELETE FROM events WHERE ts < ?');
+    expect(prepareFn).toHaveBeenCalledWith(
+      'DELETE FROM events WHERE rowid IN (SELECT rowid FROM events WHERE ts < ? LIMIT ?)',
+    );
     expect(prepareFn).toHaveBeenCalledWith(
       'SELECT game_id FROM match_archive WHERE completed_at < ? ORDER BY completed_at ASC LIMIT ?',
     );

@@ -7,6 +7,7 @@ import { hexKey } from '../../hex';
 import type { ShipId } from '../../ids';
 import { combatTargetKey } from '../../ids';
 import type { GameState, Result } from '../../types/domain';
+import { pruneCombatAttackGroups } from '../combat';
 import { isShipTargetCombatAttackEvent } from '../engine-events';
 import type { ConflictProjectionEvent } from './support';
 import {
@@ -234,10 +235,13 @@ export const projectConflictEvent = (
       }
 
       const targetKey = combatTargetKey(event.targetType, event.targetId);
+      const activeAttackerIds: ShipId[] = [];
+      const nonActiveAttackerIds: ShipId[] = [];
 
-      if (event.attackType !== 'baseDefense') {
-        const activeAttackerIds: ShipId[] = [];
-
+      if (
+        event.attackType !== 'baseDefense' &&
+        event.attackType !== 'asteroidHazard'
+      ) {
         for (const attackerId of event.attackerIds) {
           const projectedAttacker = requireShip(state, attackerId);
 
@@ -247,6 +251,8 @@ export const projectConflictEvent = (
 
           if (projectedAttacker.value.owner === state.activePlayer) {
             activeAttackerIds.push(attackerId);
+          } else {
+            nonActiveAttackerIds.push(attackerId);
           }
         }
 
@@ -305,13 +311,60 @@ export const projectConflictEvent = (
               projectedAttacker.value.firedThisPhase = true;
             }
           }
+
+          const existingTargets = state.combatTargetedThisPhase ?? [];
+          if (!existingTargets.includes(targetKey)) {
+            state.combatTargetedThisPhase = [...existingTargets, targetKey];
+          }
+        }
+
+        if (event.attackType === 'gun' && nonActiveAttackerIds.length > 0) {
+          const existingCounterattackers =
+            state.combatCounterattackedThisPhase ?? [];
+          const merged = [...existingCounterattackers];
+          for (const id of nonActiveAttackerIds) {
+            if (!merged.includes(id)) {
+              merged.push(id);
+            }
+          }
+          state.combatCounterattackedThisPhase = merged;
+        }
+
+        if (event.attackType === 'gun' && event.targetType === 'ship') {
+          const currentState = state;
+          const attackingShips = event.attackerIds
+            .map((id) =>
+              currentState.ships.find((candidate) => candidate.id === id),
+            )
+            .filter((ship): ship is NonNullable<typeof ship> => ship != null);
+          const heroismAttacker = attackingShips.find(
+            (ship) => ship.heroismAvailable,
+          );
+          if (heroismAttacker) {
+            heroismAttacker.heroismAvailable = false;
+          }
+
+          if (activeAttackerIds.length > 0) {
+            const fullGroupStrength = getCombatEventAttackStrength(
+              currentState,
+              activeAttackerIds,
+            );
+            const achievedD2OrBetter =
+              event.damageType === 'eliminated' ||
+              (event.damageType === 'disabled' && event.disabledTurns >= 2);
+            if (
+              fullGroupStrength > 0 &&
+              event.defendStrength != null &&
+              fullGroupStrength < event.defendStrength &&
+              achievedD2OrBetter
+            ) {
+              for (const attacker of attackingShips) {
+                attacker.heroismAvailable = true;
+              }
+            }
+          }
         }
       }
-
-      state.combatTargetedThisPhase = [
-        ...(state.combatTargetedThisPhase ?? []),
-        targetKey,
-      ];
 
       if (
         !isShipTargetCombatAttackEvent(event) ||
@@ -337,6 +390,7 @@ export const projectConflictEvent = (
         projectedShip.value.deathCause = event.attackType;
         projectedShip.value.killedBy = event.attackerIds[0] ?? null;
         projectedShip.value.velocity = { dq: 0, dr: 0 };
+        pruneCombatAttackGroups(state);
 
         return {
           ok: true,
@@ -354,6 +408,7 @@ export const projectConflictEvent = (
         projectedShip.value.killedBy = event.attackerIds[0] ?? null;
         projectedShip.value.velocity = { dq: 0, dr: 0 };
       }
+      pruneCombatAttackGroups(state);
 
       return {
         ok: true,

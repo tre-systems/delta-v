@@ -27,7 +27,7 @@ Canonical rate-limit table (`src/server/reporting.ts`, `src/server/game-do/ws.ts
 | Endpoint / scope | Limit | Window | Scope | Layer | On exceed |
 | --- | --- | --- | --- | --- | --- |
 | `POST /create`, `/api/agent-token`, `/quick-match`, `/api/claim-name`, `/api/player-recovery/*` | 5 | 60 s | salted hashed IP | Worker in-memory + `CREATE_RATE_LIMITER` edge binding | `429` + `Retry-After` |
-| `POST /mcp` | 20 | 60 s | Bearer token hash or salted hashed IP | `MCP_RATE_LIMITER` binding + 16 KB body cap + 2,000-element arg cap | `429` + `Retry-After` |
+| `POST /mcp` | 120 (auth) / 20 (anon) | 60 s | Bearer token hash or salted hashed IP | `MCP_RATE_LIMITER` binding + 16 KB body cap + 2,000-element arg cap (bypassed in `DEV_MODE=1`) | JSON `429` + `Retry-After` |
 | `GET /ws/:code` (upgrade) | 20 | 60 s | salted hashed IP | Worker in-memory | `429` |
 | `GET /join/:code`, `/quick-match/:ticket`, `/api/matches`, `/api/leaderboard`, `/api/leaderboard/me` | 100 | 60 s | salted hashed IP | Worker in-memory (shared probe bucket) | `429` |
 | `GET /replay/:code` | 250 | 60 s | salted hashed IP | Worker in-memory (separate replay bucket) | `429` |

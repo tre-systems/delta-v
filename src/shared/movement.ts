@@ -7,6 +7,7 @@ import {
   type HexVec,
   hexAdd,
   hexDistance,
+  hexEqual,
   hexKey,
   hexLineDraw,
   hexSubtract,
@@ -104,39 +105,19 @@ const canLandAtPlanetaryBase = (
   bodyName: string,
   fuelSpent: number,
   map: SolarSystemMap,
-  destroyedBases: Set<HexKey>,
+  _destroyedBases: Set<HexKey>,
 ): boolean => {
   if (fuelSpent !== 1) return false;
 
-  if (hexVecLength(ship.velocity) !== 1) return false;
-
-  const currentHex = map.hexes.get(hexKey(ship.position));
-
-  if (currentHex?.gravity?.bodyName !== bodyName) {
-    return false;
-  }
-
-  const projectedDrift = applyPendingGravityEffects(
-    hexAdd(ship.position, ship.velocity),
-    ship.pendingGravityEffects,
-  );
-  const projectedHex = map.hexes.get(hexKey(projectedDrift));
-
-  if (projectedHex?.gravity?.bodyName === bodyName) {
-    return true;
-  }
-
-  return (
-    projectedHex?.base?.bodyName === bodyName &&
-    !destroyedBases.has(hexKey(projectedDrift))
-  );
+  return detectOrbit(ship, map) === bodyName;
 };
 
 // Detect whether a ship is in orbit around a gravity
 // body. Orbit = speed 1, positioned in a gravity hex,
-// and natural drift (velocity + pending gravity) would
-// keep the ship near the same body. Returns the body
-// name if in orbit, null otherwise.
+// and natural drift (velocity + pending gravity) keeps
+// the ship moving tangentially around the same body
+// without crashing, stopping, or drifting radially.
+// Returns the body name if in orbit, null otherwise.
 export const detectOrbit = (ship: Ship, map: SolarSystemMap): string | null => {
   if (hexVecLength(ship.velocity) !== 1) return null;
 
@@ -152,6 +133,24 @@ export const detectOrbit = (ship: Ship, map: SolarSystemMap): string | null => {
     hexAdd(ship.position, ship.velocity),
     ship.pendingGravityEffects,
   );
+
+  // Reject stationary drift (e.g. radial outward velocity cancelled by gravity).
+  if (hexEqual(projectedDrift, ship.position)) return null;
+
+  // Reject radial drift across different orbital radii around the body.
+  const body = map.bodies.find((candidate) => candidate.name === bodyName);
+  if (
+    body &&
+    hexDistance(projectedDrift, body.center) !==
+      hexDistance(ship.position, body.center)
+  ) {
+    return null;
+  }
+
+  // Reject paths that plunge through the body's surface.
+  const driftPath = hexLineDraw(ship.position, projectedDrift);
+  if (checkCrash(driftPath, map, null)) return null;
+
   const projectedHex = map.hexes.get(hexKey(projectedDrift));
 
   if (projectedHex?.gravity?.bodyName === bodyName) {
@@ -247,21 +246,29 @@ const checkLanding = (
 };
 
 // Check if any hex in the path causes a crash.
-// Intermediate body hexes = crash (except skipBody
-// for takeoff). Final hex: destructive bodies crash,
-// non-destructive = landing.
+// Uses dual-nudge `analyzeHexLine(start, end).definite` so grazing a body's
+// hexside from NW vs SE behaves symmetrically. Intermediate definite body
+// hexes = crash (except skipBody for takeoff). Final hex: destructive bodies
+// crash, non-destructive = landing only when landedAt is non-null.
 const checkCrash = (
   path: HexCoord[],
   map: SolarSystemMap,
   landedAt: string | null,
   skipBody?: string,
 ): { crashed: true; crashBody: string; crashHex: HexCoord } | null => {
-  for (let i = 1; i < path.length; i++) {
-    const coord = path[i];
+  if (path.length < 2) return null;
+
+  const start = path[0];
+  const end = path[path.length - 1];
+  const definite = analyzeHexLine(start, end).definite;
+
+  for (let i = 1; i < definite.length; i++) {
+    const coord = definite[i];
     const hex = map.hexes.get(hexKey(coord));
 
     if (hex?.body) {
-      if (i < path.length - 1) {
+      const isDestination = i === definite.length - 1 && hexEqual(coord, end);
+      if (!isDestination) {
         if (skipBody && hex.body.name === skipBody) {
           continue;
         }
@@ -332,7 +339,13 @@ const buildOrbitalLandingCourse = (
 
   if (!baseHex) return null;
 
+  // Require the target base to be reachable without teleporting across the
+  // planet's core to a far-side base.
+  if (hexDistance(ship.position, baseHex) > 1) return null;
+
   const landPath = hexLineDraw(ship.position, baseHex);
+
+  if (checkCrash(landPath, map, null)) return null;
 
   return {
     destination: baseHex,
@@ -419,6 +432,12 @@ const computeNormalCourse = ({
     }
   }
 
+  const gravityEffects = (ship.pendingGravityEffects ?? []).map((effect) => ({
+    ...effect,
+  }));
+
+  destination = applyPendingGravityEffects(destination, gravityEffects);
+
   // Orbital landing: a ship in
   // orbit that burns 1 fuel lands at the planet's base.
   // The burn direction is irrelevant — landing is a
@@ -427,22 +446,29 @@ const computeNormalCourse = ({
   // flag) rather than continuing in orbit.
   //
   // We check orbit on both the current state and the
-  // post-burn state so that a ship can burn into orbit
-  // and land in the same turn (avoiding an extra turn
-  // of base defense fire).
+  // post-burn (after pending gravity) state so that a ship
+  // can burn into orbit and land in the same turn (avoiding
+  // an extra turn of base defense fire), without ever
+  // skipping pending gravity deflections.
   if (land && fuelSpent === 1) {
-    const dir = burn !== null ? HEX_DIRECTIONS[burn] : { dq: 0, dr: 0 };
-    const postBurnVelocity = {
-      dq: ship.velocity.dq + dir.dq,
-      dr: ship.velocity.dr + dir.dr,
-    };
+    const currentOrbitBody = detectOrbit(ship, map);
+    const postBurnPath = hexLineDraw(ship.position, destination);
+    const postBurnVelocity = hexSubtract(destination, ship.position);
+    const postBurnEnteredGravity = collectEnteredGravityEffects(
+      postBurnPath,
+      map,
+      weakGravityChoices,
+    );
     const postBurnShip: Ship = {
       ...ship,
       position: destination,
       velocity: postBurnVelocity,
-      pendingGravityEffects: [],
+      pendingGravityEffects: postBurnEnteredGravity,
     };
-    const orbitBody = detectOrbit(ship, map) ?? detectOrbit(postBurnShip, map);
+    const postBurnOrbitBody = !checkCrash(postBurnPath, map, null)
+      ? detectOrbit(postBurnShip, map)
+      : null;
+    const orbitBody = currentOrbitBody ?? postBurnOrbitBody;
 
     if (orbitBody) {
       const landing = buildOrbitalLandingCourse(
@@ -469,21 +495,13 @@ const computeNormalCourse = ({
         path: [ship.position],
         newVelocity: { dq: 0, dr: 0 },
         fuelSpent,
-        gravityEffects: (ship.pendingGravityEffects ?? []).map((e) => ({
-          ...e,
-        })),
+        gravityEffects,
         enteredGravityEffects: [],
         outcome: 'landing' as const,
         landedAt: currentHex.base.bodyName,
       };
     }
   }
-
-  const gravityEffects = (ship.pendingGravityEffects ?? []).map((effect) => ({
-    ...effect,
-  }));
-
-  destination = applyPendingGravityEffects(destination, gravityEffects);
 
   const finalPath = hexLineDraw(ship.position, destination);
   const enteredGravityEffects = collectEnteredGravityEffects(

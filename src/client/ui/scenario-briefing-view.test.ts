@@ -1,8 +1,11 @@
 // @vitest-environment jsdom
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { createTestState } from '../../shared/test-helpers';
-import { createScenarioBriefingView } from './scenario-briefing-view';
+import {
+  createScenarioBriefingView,
+  getScenarioBriefingCopy,
+} from './scenario-briefing-view';
 
 describe('ScenarioBriefingView', () => {
   beforeEach(() => {
@@ -56,5 +59,40 @@ describe('ScenarioBriefingView', () => {
     ).toBe('Guided Bi-Planetary practice.');
 
     view.dispose();
+  });
+
+  it('invokes onDismiss when Start Flight is clicked, but not on programmatic hide', () => {
+    const view = createScenarioBriefingView();
+    const onDismiss = vi.fn();
+
+    view.show(
+      createTestState({ scenario: 'blockade' }),
+      1,
+      undefined,
+      onDismiss,
+    );
+    expect(onDismiss).not.toHaveBeenCalled();
+
+    document.getElementById('scenarioBriefingStartBtn')?.click();
+    expect(onDismiss).toHaveBeenCalledOnce();
+
+    const onDismissHidden = vi.fn();
+    view.show(
+      createTestState({ scenario: 'blockade' }),
+      1,
+      undefined,
+      onDismissHidden,
+    );
+    view.hide();
+    expect(onDismissHidden).not.toHaveBeenCalled();
+
+    view.dispose();
+  });
+
+  it('describes blockade packet vs corvette accurately without claiming the corvette outguns it', () => {
+    const packetBriefing = getScenarioBriefingCopy('blockade', 0);
+    expect(packetBriefing).not.toBeNull();
+    expect(packetBriefing?.toLowerCase()).not.toContain('outgun');
+    expect(packetBriefing).toContain('fuel');
   });
 });

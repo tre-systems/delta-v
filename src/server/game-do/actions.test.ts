@@ -99,4 +99,39 @@ describe('runGameStateAction', () => {
     expect(deps.sendActionRejected).not.toHaveBeenCalled();
     expect(deps.sendError).toHaveBeenCalledWith('Room/runtime error', code);
   });
+
+  it('filters enemy hidden identities and pending orders on engine-error actionRejected', async () => {
+    const state = createTestState({
+      phase: 'ordnance',
+      activePlayer: 0,
+      scenarioRules: { hiddenIdentityInspection: true },
+    });
+    const p0Ship = state.ships.find((ship) => ship.owner === 0);
+    if (!p0Ship) throw new Error('expected player 0 ship');
+    p0Ship.identity = { hasFugitives: true, revealed: false };
+    state.pendingAstrogationOrders = [
+      { shipId: p0Ship.id, burn: 1, overload: null },
+    ];
+    const deps = { ...createDeps(state), playerId: 1 as const };
+
+    await runGameStateAction(
+      deps,
+      async () => ({
+        error: {
+          code: ErrorCode.NOT_YOUR_TURN,
+          message: 'Not your turn',
+        },
+      }),
+      async () => {},
+    );
+
+    expect(deps.sendActionRejected).toHaveBeenCalledTimes(1);
+    const rejected = deps.sendActionRejected.mock.calls[0]?.[0];
+    expect(rejected.submitterPlayerId).toBe(1);
+    expect(rejected.state.pendingAstrogationOrders).toBeNull();
+    expect(
+      rejected.state.ships.find((ship: { id: string }) => ship.id === p0Ship.id)
+        ?.identity,
+    ).toBeUndefined();
+  });
 });

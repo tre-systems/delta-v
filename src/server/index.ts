@@ -530,6 +530,17 @@ const fetchHandler = async (
       );
     }
 
+    if (quickMatchTicketMatch && request.method === 'DELETE') {
+      return env.MATCHMAKER.get(env.MATCHMAKER.idFromName('global')).fetch(
+        new Request(
+          `https://matchmaker.internal/ticket/${quickMatchTicketMatch[1]}`,
+          {
+            method: 'DELETE',
+          },
+        ),
+      );
+    }
+
     const joinMatch = url.pathname.match(/^\/join\/([A-Z0-9]{5})$/);
     if (joinMatch && request.method === 'GET') {
       if (

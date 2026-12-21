@@ -71,12 +71,7 @@ export const handleReplayFetch = (
       }),
     );
 
-    if (
-      roomResponse.status !== 404 ||
-      viewer !== 'spectator' ||
-      !gameId ||
-      !env.MATCH_ARCHIVE
-    ) {
+    if (roomResponse.status !== 404 || !gameId || !env.MATCH_ARCHIVE) {
       return roomResponse;
     }
 
@@ -85,7 +80,7 @@ export const handleReplayFetch = (
       asGameId(gameId),
     );
 
-    if (!archivedMatch) {
+    if (!archivedMatch || archivedMatch.roomCode !== code) {
       return roomResponse;
     }
 

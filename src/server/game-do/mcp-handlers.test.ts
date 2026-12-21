@@ -7,6 +7,10 @@ import {
   findBaseHex,
   SCENARIOS,
 } from '../../shared/map-data';
+import {
+  OFFICIAL_QUICK_MATCH_BOT_PLAYER_KEY,
+  OFFICIAL_QUICK_MATCH_BOT_USERNAME,
+} from '../../shared/player';
 import type { GameState } from '../../shared/types/domain';
 import type { RoomConfig } from '../protocol';
 import { IdempotencyKeyCache } from './action-guards';
@@ -739,7 +743,7 @@ describe('handleMcpRequest', () => {
     };
     expect(Object.keys(fullBody.state).length).toBeGreaterThan(5);
     expect(Object.keys(compactBody.state).sort()).toEqual(
-      ['activePlayer', 'phase', 'turnNumber'].sort(),
+      ['activePlayer', 'outcome', 'phase', 'players', 'turnNumber'].sort(),
     );
   });
 
@@ -977,5 +981,177 @@ describe('handleMcpRequest', () => {
     const body = (await res?.json()) as Record<string, unknown>;
     expect(body.ok).toBe(true);
     expect(body.accepted).toBe(true);
+  });
+
+  it('filters hidden enemy identities and pending orders on MCP validate-action and action rejections', async () => {
+    const escapeState = createGameOrThrow(
+      SCENARIOS.escape,
+      buildSolarSystemMap(),
+      asGameId('mcp-hide'),
+      findBaseHex,
+    );
+    const p0Ship = escapeState.ships.find((ship) => ship.owner === 0);
+    if (!p0Ship) throw new Error('expected player 0 ship');
+    p0Ship.identity = { hasFugitives: true, revealed: false };
+    escapeState.activePlayer = 0;
+    escapeState.phase = 'astrogation';
+    escapeState.pendingAstrogationOrders = [
+      { shipId: p0Ship.id, burn: 2, overload: null },
+    ];
+    const stateRef = { current: escapeState };
+    const built = buildHandlersAgainst(stateRef);
+    const deps = buildDeps({
+      getCurrentGameState: async () => stateRef.current,
+      handlers: built.handlers,
+    });
+
+    // 1. /mcp/validate-action guard rejection for seat 1 must strip seat 0 hidden identity & orders
+    const validateRes = await handleMcpRequest(
+      deps,
+      new Request(url('/mcp/validate-action', { playerToken: TOKEN_B }), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: {
+            type: 'astrogation',
+            orders: [],
+            guards: { expectedTurn: escapeState.turnNumber },
+          },
+          autoGuards: false,
+        }),
+      }),
+    );
+    expect(validateRes?.status).toBe(200);
+    const validateBody = (await validateRes?.json()) as {
+      rejection?: { state: GameState };
+    };
+    expect(validateBody.rejection?.state.pendingAstrogationOrders).toBeNull();
+    expect(
+      validateBody.rejection?.state.ships.find((s) => s.id === p0Ship.id)
+        ?.identity,
+    ).toBeUndefined();
+
+    // 2. /mcp/action guard rejection for seat 1 must strip seat 0 hidden identity & orders
+    const actionGuardRes = await handleMcpRequest(
+      deps,
+      new Request(url('/mcp/action', { playerToken: TOKEN_B }), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: {
+            type: 'astrogation',
+            orders: [],
+            guards: { expectedTurn: 999 },
+          },
+          autoGuards: false,
+          waitForResult: false,
+        }),
+      }),
+    );
+    expect(actionGuardRes?.status).toBe(200);
+    const actionGuardBody = (await actionGuardRes?.json()) as {
+      rejection?: { state: GameState };
+    };
+    expect(
+      actionGuardBody.rejection?.state.pendingAstrogationOrders,
+    ).toBeNull();
+    expect(
+      actionGuardBody.rejection?.state.ships.find((s) => s.id === p0Ship.id)
+        ?.identity,
+    ).toBeUndefined();
+
+    // 3. /mcp/action engine rejection (no guards -> engine returns NOT_YOUR_TURN) must also filter state
+    const actionEngineRes = await handleMcpRequest(
+      deps,
+      new Request(url('/mcp/action', { playerToken: TOKEN_B }), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: { type: 'astrogation', orders: [] },
+          autoGuards: false,
+          waitForResult: false,
+        }),
+      }),
+    );
+    expect(actionEngineRes?.status).toBe(200);
+    const actionEngineBody = (await actionEngineRes?.json()) as {
+      rejection?: { state: GameState };
+    };
+    expect(
+      actionEngineBody.rejection?.state.pendingAstrogationOrders,
+    ).toBeNull();
+    expect(
+      actionEngineBody.rejection?.state.ships.find((s) => s.id === p0Ship.id)
+        ?.identity,
+    ).toBeUndefined();
+  });
+
+  it('reports fleetBuilding autoplay deadline only for the seat currently targeted by botTurnAt', async () => {
+    const nowSpy = vi.spyOn(Date, 'now').mockReturnValue(10_000);
+    const fleetState = buildDuelState();
+    fleetState.phase = 'fleetBuilding';
+    fleetState.activePlayer = 0;
+    fleetState.players[0].ready = false;
+    fleetState.players[1].ready = false;
+
+    const mixedRoom: RoomConfig = {
+      code: asRoomCode('FLEET'),
+      scenario: 'interplanetaryWar',
+      playerTokens: [TOKEN_A, TOKEN_B],
+      players: [
+        { playerKey: 'agent_external_a', username: 'Ext A', kind: 'agent' },
+        {
+          playerKey: OFFICIAL_QUICK_MATCH_BOT_PLAYER_KEY,
+          username: OFFICIAL_QUICK_MATCH_BOT_USERNAME,
+          kind: 'agent',
+        },
+      ],
+    };
+
+    const storage = buildStorageStub();
+    await storage.put('botTurnAt', 11_000);
+    const deps = buildDeps({
+      storage,
+      getRoomConfig: async () => mixedRoom,
+      getCurrentGameState: async () => fleetState,
+    });
+
+    // Seat 1 (Official Bot) is targeted first, so seat 0 should NOT see seat 1's 1s deadline.
+    const seat0Res = await handleMcpRequest(
+      deps,
+      new Request(url('/mcp/observation', { playerToken: TOKEN_A }), {
+        method: 'GET',
+      }),
+    );
+    const seat0Body = (await seat0Res?.json()) as {
+      agentReady?: Record<string, unknown>;
+    };
+    expect(seat0Body.agentReady).toMatchObject({
+      actionable: true,
+      reason: 'fleet_building',
+      actionDeadlineAt: null,
+      msUntilAutoplay: null,
+      fallbackAutoplayPending: false,
+    });
+
+    // Seat 1 IS targeted, so it sees the deadline.
+    const seat1Res = await handleMcpRequest(
+      deps,
+      new Request(url('/mcp/observation', { playerToken: TOKEN_B }), {
+        method: 'GET',
+      }),
+    );
+    const seat1Body = (await seat1Res?.json()) as {
+      agentReady?: Record<string, unknown>;
+    };
+    expect(seat1Body.agentReady).toMatchObject({
+      actionable: true,
+      reason: 'fleet_building',
+      actionDeadlineAt: 11_000,
+      msUntilAutoplay: 1_000,
+      fallbackAutoplayPending: true,
+    });
+
+    nowSpy.mockRestore();
   });
 });

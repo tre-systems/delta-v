@@ -85,6 +85,8 @@
   flex-direction: column;
   gap: 0.35rem;
   max-width: 170px;
+  max-height: calc(100dvh - var(--hud-top-offset) - var(--hud-bottom-offset) - 6.5rem);
+  overflow-y: auto;
 }
 
 .ship-list.ship-list--scrollable {
@@ -265,6 +267,50 @@
   display: flex;
   flex-direction: column;
   border-radius: var(--radius);
+}
+
+.game-log-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.4rem;
+  padding: 0.35rem 0.45rem 0.35rem 0.8rem;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  flex-shrink: 0;
+}
+
+.game-log-title {
+  font-family: var(--font-mono);
+  font-size: 0.62rem;
+  font-weight: 600;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--muted-strong);
+}
+
+.game-log-close-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 26px;
+  min-height: 26px;
+  padding: 0;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--muted-strong);
+  font-family: var(--font-mono);
+  font-size: 0.95rem;
+  line-height: 1;
+  cursor: pointer;
+  transition: color 0.15s, border-color 0.15s, background 0.15s;
+}
+
+.game-log-close-btn:hover,
+.game-log-close-btn:focus-visible {
+  color: var(--accent);
+  border-color: rgba(122, 215, 255, 0.38);
+  background: rgba(122, 215, 255, 0.12);
 }
 
 

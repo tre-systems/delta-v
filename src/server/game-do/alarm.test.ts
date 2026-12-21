@@ -4,12 +4,12 @@ import { buildSolarSystemMap } from '../../shared/map-data';
 import type { GameState } from '../../shared/types/domain';
 import { runGameDoAlarm } from './alarm';
 
-const scheduleArchiveCompletedMatchMock = vi.hoisted(() =>
+const archiveCompletedMatchMock = vi.hoisted(() =>
   vi.fn(() => Promise.resolve()),
 );
 
 vi.mock('./match-archive', () => ({
-  scheduleArchiveCompletedMatch: scheduleArchiveCompletedMatchMock,
+  archiveCompletedMatch: archiveCompletedMatchMock,
 }));
 
 const map = buildSolarSystemMap();
@@ -139,12 +139,26 @@ describe('runGameDoAlarm', () => {
     expect(closeB).toHaveBeenCalledWith(1000, 'Inactivity timeout');
     expect(d.archiveRoomState).toHaveBeenCalledTimes(1);
     expect(d.rescheduleAlarm).not.toHaveBeenCalled();
-    expect(scheduleArchiveCompletedMatchMock).not.toHaveBeenCalled();
+    expect(archiveCompletedMatchMock).not.toHaveBeenCalled();
   });
 
-  it('schedules match archive on inactivity when MATCH_ARCHIVE is set', async () => {
-    scheduleArchiveCompletedMatchMock.mockClear();
+  it('awaits match archive completion before purging room state on inactivity timeout', async () => {
+    archiveCompletedMatchMock.mockClear();
+    const order: string[] = [];
+    const archiveGate: { resolve: () => void } = { resolve: () => {} };
+    const archivePending = new Promise<void>((resolve) => {
+      archiveGate.resolve = resolve;
+    });
+    archiveCompletedMatchMock.mockImplementationOnce(async () => {
+      order.push('archiveStart');
+      await archivePending;
+      order.push('archiveDone');
+    });
+
     const d = minimalAlarmDeps();
+    d.archiveRoomState.mockImplementation(async () => {
+      order.push('archiveRoomState');
+    });
     d.get.mockImplementation(async (key: string) => {
       if (key === 'inactivityAt') return 500;
       return undefined;
@@ -153,22 +167,28 @@ describe('runGameDoAlarm', () => {
     d.getCurrentGameState = vi.fn().mockResolvedValue(gameState);
     const bucket = {} as R2Bucket;
 
-    await runAlarm(d, {
+    const alarmPromise = runAlarm(d, {
       now: 10_000,
       getWebSockets: () => [],
       env: { ...d.env, MATCH_ARCHIVE: bucket },
     });
 
-    expect(scheduleArchiveCompletedMatchMock).toHaveBeenCalledWith(
-      {
-        storage: d.storage,
-        r2: bucket,
-        db: d.env.DB,
-        waitUntil: d.waitUntil,
-      },
+    await vi.waitFor(() => {
+      expect(order).toEqual(['archiveStart']);
+    });
+    expect(d.archiveRoomState).not.toHaveBeenCalled();
+
+    archiveGate.resolve();
+    await alarmPromise;
+
+    expect(archiveCompletedMatchMock).toHaveBeenCalledWith(
+      d.storage,
+      bucket,
+      d.env.DB,
       gameState,
       'CODE',
     );
+    expect(order).toEqual(['archiveStart', 'archiveDone', 'archiveRoomState']);
     expect(d.archiveRoomState).toHaveBeenCalledTimes(1);
   });
 

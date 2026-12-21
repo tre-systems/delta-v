@@ -4,11 +4,13 @@ import {
   ORDNANCE_MASS,
   SHIP_STATS,
 } from '../constants';
-import { type HexKey, hexEqual, parseHexKey } from '../hex';
+import { type HexKey, hexEqual, hexKey, parseHexKey } from '../hex';
 import { bodyHasGravity } from '../map-data';
 import { computeCourse, detectOrbit } from '../movement';
 import { deriveCapabilities } from '../scenario-capabilities';
 import {
+  type AstrogationOrder,
+  type CourseResult,
   type EngineError,
   ErrorCode,
   type GameState,
@@ -153,6 +155,14 @@ export const getCargoUsedAfterResupply = (
 export const RESUPPLY_ORDNANCE_ERROR =
   'Ships cannot launch ordnance during a turn in which they resupply';
 
+export const LANDING_ORDNANCE_ERROR =
+  'Ships cannot launch ordnance during a turn in which they land';
+
+export const canOperateOrdnanceWhileDisabled = (ship: Ship): boolean => {
+  const stats = SHIP_STATS[ship.type];
+  return Boolean(stats?.operatesAtD1 && ship.damage.disabledTurns <= 1);
+};
+
 export const getNextOrdnanceId = (state: Pick<GameState, 'ordnance'>): number =>
   state.ordnance.reduce((maxId, ord) => {
     const match = /^ord(\d+)$/.exec(ord.id);
@@ -166,7 +176,7 @@ export const hasOrdnanceCapacity = (ship: Ship): boolean => {
 
   const minMass = ORDNANCE_MASS.mine;
 
-  return stats.cargo - ship.cargoUsed >= minMass;
+  return stats.cargo - ship.cargoUsed - (ship.passengersAboard ?? 0) >= minMass;
 };
 
 // Ship-level eligibility to launch a specific ordnance type.
@@ -198,14 +208,15 @@ export const validateShipOrdnanceLaunch = (
       'Captured ships cannot launch ordnance',
     );
 
-  // Orbital bases may launch at D1 damage; dreadnaughts operate at any damage (rulebook p.6)
-  if (ship.damage.disabledTurns > 0) {
-    if (
-      !stats.operatesWhileDisabled &&
-      !(stats.operatesAtD1 && ship.damage.disabledTurns <= 1)
-    ) {
-      return engineError(ErrorCode.STATE_CONFLICT, 'Ship is disabled');
-    }
+  if (ship.control === 'surrendered')
+    return engineError(
+      ErrorCode.NOT_ALLOWED,
+      'Surrendered ships cannot launch ordnance',
+    );
+
+  // Orbital bases may launch at D1 damage (rulebook p.6)
+  if (ship.damage.disabledTurns > 0 && !canOperateOrdnanceWhileDisabled(ship)) {
+    return engineError(ErrorCode.STATE_CONFLICT, 'Ship is disabled');
   }
 
   if (ship.type === 'orbitalBase' && ordnanceType !== 'torpedo') {
@@ -239,52 +250,151 @@ export const validateShipOrdnanceLaunch = (
     return engineError(ErrorCode.INVALID_INPUT, 'Invalid ordnance type');
   }
 
-  if (ship.cargoUsed + mass > stats.cargo) {
-    const free = stats.cargo - ship.cargoUsed;
+  const free = stats.cargo - ship.cargoUsed - (ship.passengersAboard ?? 0);
+
+  if (mass > free) {
     return engineError(
       ErrorCode.RESOURCE_LIMIT,
-      `Not enough cargo (need ${mass}, have ${free})`,
+      `Not enough cargo (need ${mass}, have ${Math.max(0, free)})`,
     );
   }
 
   return null;
 };
 
-/** State slice required to validate mine launches against resolved movement. */
+/** State slice required to validate ordnance launches against resolved movement. */
 export type OrdnanceLaunchValidationState = Pick<
   GameState,
   'scenarioRules' | 'pendingAstrogationOrders' | 'players' | 'destroyedBases'
->;
+> & { ships?: Ship[] };
 
-const mineResolvedMovementLeavesLaunchHex = (
+export const shouldAutoLandShip = (
+  state: Pick<GameState, 'players' | 'scenarioRules'>,
+  ship: Ship,
+  order: Pick<AstrogationOrder, 'burn' | 'overload' | 'land'> | undefined,
+  map: SolarSystemMap,
+): { shouldAutoLand: boolean; onReturnLeg: boolean } => {
+  const isDisabled = ship.damage.disabledTurns > 0;
+  const cannotManeuver = isDisabled || ship.control === 'surrendered';
+  const burn = cannotManeuver ? null : (order?.burn ?? null);
+  const overload = cannotManeuver ? null : (order?.overload ?? null);
+  const shipPlayer = state.players[ship.owner];
+  const targetBody = shipPlayer?.targetBody;
+  const orbitingBody = detectOrbit(ship, map);
+  const checkpoints = state.scenarioRules.checkpointBodies;
+  const allCheckpointsVisited = Boolean(
+    checkpoints &&
+      shipPlayer?.visitedBodies &&
+      checkpoints.every((b) => shipPlayer.visitedBodies?.includes(b)),
+  );
+  const onReturnLeg =
+    allCheckpointsVisited &&
+    !!shipPlayer?.homeBody &&
+    orbitingBody === shipPlayer.homeBody;
+  const meetsTargetPassengers =
+    !state.scenarioRules.targetWinRequiresPassengers ||
+    (ship.passengersAboard ?? 0) > 0;
+  const onTargetWin =
+    Boolean(targetBody) && orbitingBody === targetBody && meetsTargetPassengers;
+  const hasExplicitBurn = burn !== null || overload !== null;
+  const shouldAutoLand =
+    !cannotManeuver &&
+    !order?.land &&
+    !hasExplicitBurn &&
+    (onTargetWin || onReturnLeg);
+
+  return { shouldAutoLand, onReturnLeg };
+};
+
+const resolveCommittedShipCourse = (
   state: Pick<
     GameState,
-    'pendingAstrogationOrders' | 'players' | 'destroyedBases'
+    'scenarioRules' | 'pendingAstrogationOrders' | 'players' | 'destroyedBases'
   >,
   ship: Ship,
   map: SolarSystemMap,
-): boolean => {
+): CourseResult => {
   const pendingOrder = (state.pendingAstrogationOrders ?? []).find(
     (o) => o.shipId === ship.id,
   );
   const isDisabled = ship.damage.disabledTurns > 0;
-  const burn = isDisabled ? null : (pendingOrder?.burn ?? null);
-  const overload = isDisabled ? null : (pendingOrder?.overload ?? null);
+  const cannotManeuver = isDisabled || ship.control === 'surrendered';
+  let burn = cannotManeuver ? null : (pendingOrder?.burn ?? null);
+  const overload = cannotManeuver ? null : (pendingOrder?.overload ?? null);
+  const { shouldAutoLand, onReturnLeg } = shouldAutoLandShip(
+    state,
+    ship,
+    pendingOrder,
+    map,
+  );
 
-  const targetBody = state.players[ship.owner]?.targetBody;
-  const shouldAutoLand =
+  if (
+    onReturnLeg &&
     !pendingOrder?.land &&
-    Boolean(targetBody) &&
-    detectOrbit(ship, map) === targetBody;
+    !cannotManeuver &&
+    burn === null &&
+    ship.fuel > 0
+  ) {
+    burn = 0;
+  }
 
-  const course = computeCourse(ship, burn, map, {
+  return computeCourse(ship, burn, map, {
     overload,
     weakGravityChoices: pendingOrder?.weakGravityChoices,
     destroyedBases: state.destroyedBases,
-    land: pendingOrder?.land || shouldAutoLand || undefined,
+    land:
+      (!cannotManeuver && pendingOrder?.land) || shouldAutoLand || undefined,
   });
+};
 
-  return !hexEqual(course.destination, ship.position);
+const willResupplyAtOrbitalBaseThisTurn = (
+  state: OrdnanceLaunchValidationState,
+  ship: Ship,
+  shipCourse: CourseResult | null,
+  map: SolarSystemMap,
+): boolean => {
+  if (!state.ships) return false;
+
+  if (ship.baseStatus === 'emplaced' && ship.type === 'orbitalBase') {
+    for (const other of state.ships) {
+      if (
+        other.id === ship.id ||
+        other.owner !== ship.owner ||
+        other.lifecycle === 'destroyed' ||
+        other.baseStatus === 'emplaced' ||
+        other.control === 'surrendered' ||
+        other.resuppliedThisTurn
+      ) {
+        continue;
+      }
+
+      const otherCourse = resolveCommittedShipCourse(state, other, map);
+      if (otherCourse.outcome === 'crash') continue;
+
+      if (
+        hexEqual(otherCourse.destination, ship.position) &&
+        otherCourse.newVelocity.dq === ship.velocity.dq &&
+        otherCourse.newVelocity.dr === ship.velocity.dr
+      ) {
+        return true;
+      }
+    }
+
+    return false;
+  }
+
+  if (!shipCourse || shipCourse.outcome === 'crash') return false;
+
+  return state.ships.some(
+    (ob) =>
+      ob.owner === ship.owner &&
+      ob.lifecycle !== 'destroyed' &&
+      ob.baseStatus === 'emplaced' &&
+      ob.type === 'orbitalBase' &&
+      hexEqual(shipCourse.destination, ob.position) &&
+      shipCourse.newVelocity.dq === ob.velocity.dq &&
+      shipCourse.newVelocity.dr === ob.velocity.dr,
+  );
 };
 
 // Full launch validation including scenario restrictions
@@ -314,6 +424,32 @@ export const validateOrdnanceLaunch = (
     return shipError;
   }
 
+  const committedCourse =
+    map && ship.baseStatus !== 'emplaced'
+      ? resolveCommittedShipCourse(state, ship, map)
+      : null;
+
+  if (committedCourse && committedCourse.outcome === 'landing') {
+    const destKey = hexKey(committedCourse.destination);
+    const destHex = map?.hexes.get(destKey);
+    const landsAtFriendlyBase = Boolean(
+      destHex?.base &&
+        !state.destroyedBases.includes(destKey) &&
+        (state.players[ship.owner]?.bases.includes(destKey) ?? false),
+    );
+    return engineError(
+      ErrorCode.NOT_ALLOWED,
+      landsAtFriendlyBase ? RESUPPLY_ORDNANCE_ERROR : LANDING_ORDNANCE_ERROR,
+    );
+  }
+
+  if (
+    map &&
+    willResupplyAtOrbitalBaseThisTurn(state, ship, committedCourse, map)
+  ) {
+    return engineError(ErrorCode.NOT_ALLOWED, RESUPPLY_ORDNANCE_ERROR);
+  }
+
   if (ordnanceType === 'mine') {
     const pendingOrder = (state.pendingAstrogationOrders ?? []).find(
       (o) => o.shipId === ship.id,
@@ -329,7 +465,10 @@ export const validateOrdnanceLaunch = (
       );
     }
 
-    if (map && !mineResolvedMovementLeavesLaunchHex(state, ship, map)) {
+    if (
+      committedCourse &&
+      hexEqual(committedCourse.destination, ship.position)
+    ) {
       return engineError(
         ErrorCode.NOT_ALLOWED,
         'Committed mine launch course must leave this hex',
@@ -358,14 +497,11 @@ export const hasValidOrdnanceLaunch = (
 // Quick boolean: can this ship launch any ordnance at all?
 // Checks ship status and minimum cargo capacity.
 export const canLaunchOrdnance = (ship: Ship): boolean => {
-  if (ship.lifecycle !== 'active' || ship.control === 'captured') return false;
+  if (ship.lifecycle !== 'active' || ship.control !== 'own') return false;
 
   // Orbital bases may launch at D1 damage (rulebook p.6)
-  if (ship.damage.disabledTurns > 0) {
-    const stats = SHIP_STATS[ship.type];
-    if (!stats.operatesAtD1 || ship.damage.disabledTurns > 1) {
-      return false;
-    }
+  if (ship.damage.disabledTurns > 0 && !canOperateOrdnanceWhileDisabled(ship)) {
+    return false;
   }
 
   return hasOrdnanceCapacity(ship);
@@ -389,7 +525,7 @@ export const hasLaunchableOrdnanceCapacity = (
 export const isOrderableShip = (ship: Ship): boolean =>
   ship.lifecycle !== 'destroyed' &&
   ship.baseStatus !== 'emplaced' &&
-  ship.control !== 'captured';
+  ship.control !== 'surrendered';
 
 export const getOrderableShipsForPlayer = (
   state: Pick<GameState, 'ships'>,

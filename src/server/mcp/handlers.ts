@@ -67,7 +67,8 @@ import { queueRemoteMatch } from './quick-match';
 // body cap so this rejection short-circuits transport-level handling.
 const MCP_MAX_BODY_BYTES = 16 * 1024;
 const MCP_MAX_TOOL_INPUT_ELEMENTS = 2000;
-const MCP_RATE_LIMIT = 20;
+const MCP_RATE_LIMIT = 120;
+const MCP_RATE_LIMIT_ANON = 20;
 const MCP_RATE_LIMIT_WINDOW_MS = 60_000;
 const MCP_RATE_LIMIT_MAP_MAX_KEYS = 2000;
 
@@ -296,7 +297,10 @@ const listHostedSessionsForAgent = async (
 ): Promise<HostedMcpSession[]> => {
   if (agentIdentity === null) return [];
 
-  const live = await handleLiveMatchesList(env, { includeHidden: true });
+  const live = await handleLiveMatchesList(env, {
+    includeHidden: true,
+    playerKey: agentIdentity.payload.playerKey,
+  });
   const body = (await live.json()) as {
     matches?: Array<{ code: string; scenario: string; startedAt: number }>;
   };
@@ -363,6 +367,7 @@ export interface AgentIdentity {
 export const buildMcpServer = (
   env: Env,
   agentIdentity: AgentIdentity | null,
+  requestOrigin = 'https://delta-v.tre.systems',
 ): McpServer => {
   const server = new McpServer(
     { name: 'delta-v-mcp-remote', version: '0.1.0' },
@@ -657,10 +662,12 @@ export const buildMcpServer = (
       agentToken: authenticatedAgent.rawAgentToken,
       agentBinding: authenticatedAgent.matchBinding,
     });
+    const spectatorUrl = `${requestOrigin}/?code=${encodeURIComponent(matched.code)}&viewer=spectator`;
     return ok(`Matched into a new game (scenario ${matched.scenario}).`, {
       matchToken,
       sessionId: matchToken,
       matchTokenExpiresAt: expiresAt,
+      spectatorUrl,
       scenario: matched.scenario,
       rendezvousCode: args.rendezvousCode ?? null,
       agentSandbox: matched.agentSandbox === true || agentSandbox,
@@ -1008,7 +1015,7 @@ const resolveAgentIdentity = async (
   };
 };
 
-const isMcpRateLimitedInMemory = (key: string): boolean => {
+const isMcpRateLimitedInMemory = (key: string, limit: number): boolean => {
   const now = Date.now();
   if (mcpRateLimitMap.size > MCP_RATE_LIMIT_MAP_MAX_KEYS) {
     for (const [currentKey, value] of mcpRateLimitMap) {
@@ -1025,33 +1032,39 @@ const isMcpRateLimitedInMemory = (key: string): boolean => {
   }
 
   existing.count += 1;
-  return existing.count > MCP_RATE_LIMIT;
+  return existing.count > limit;
 };
+
+const mcpRateLimitResponse = (): Response =>
+  Response.json(
+    {
+      error: 'rate_limited',
+      message: 'Too many requests. Retry after the Retry-After interval.',
+    },
+    {
+      status: 429,
+      headers: { 'Retry-After': '60' },
+    },
+  );
 
 const enforceMcpRateLimit = async (
   env: Env,
   request: Request,
 ): Promise<Response | null> => {
+  if (env.DEV_MODE === '1') {
+    return null;
+  }
   const bearer = extractBearerToken(request.headers.get('Authorization'));
+  const limit = bearer ? MCP_RATE_LIMIT : MCP_RATE_LIMIT_ANON;
   const key = bearer
     ? `agent:${await hashAgentToken(bearer)}`
     : `ip:${await hashIp(request.headers.get('cf-connecting-ip') ?? 'unknown', env)}`;
-  const localBlocked = isMcpRateLimitedInMemory(key);
+  const localBlocked = isMcpRateLimitedInMemory(key, limit);
   if (!env.MCP_RATE_LIMITER) {
-    return localBlocked
-      ? new Response('Too many requests', {
-          status: 429,
-          headers: { 'Retry-After': '60' },
-        })
-      : null;
+    return localBlocked ? mcpRateLimitResponse() : null;
   }
   const { success } = await env.MCP_RATE_LIMITER.limit({ key });
-  return localBlocked || !success
-    ? new Response('Too many requests', {
-        status: 429,
-        headers: { 'Retry-After': '60' },
-      })
-    : null;
+  return localBlocked || !success ? mcpRateLimitResponse() : null;
 };
 
 // Per-request entry. The v2 handler serves modern 2026-07-28 Stateless MCP
@@ -1146,7 +1159,8 @@ export const handleMcpHttpRequest = async (
         })
       : request;
 
-  const serverFactory = () => buildMcpServer(env, auth.identity);
+  const requestOrigin = new URL(request.url).origin;
+  const serverFactory = () => buildMcpServer(env, auth.identity, requestOrigin);
 
   if (
     await isLegacyRequest(rebuilt, undefined, {

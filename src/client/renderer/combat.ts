@@ -9,6 +9,7 @@ import {
   hasLineOfSight,
   hasLineOfSightToTarget,
 } from '../../shared/combat';
+import { SHIP_STATS } from '../../shared/constants';
 import {
   asHexKey,
   type HexCoord,
@@ -305,11 +306,16 @@ export const formatCombatResult = (
   result: CombatResult,
   state: GameState,
 ): string => {
+  const targetShip =
+    result.targetType === 'ordnance'
+      ? null
+      : (state.ships.find((ship) => ship.id === result.targetId) ?? null);
   const targetName =
     result.targetType === 'ordnance'
       ? 'nuke'
-      : (state.ships.find((ship) => ship.id === result.targetId)?.type ??
-        result.targetId);
+      : targetShip
+        ? (SHIP_STATS[targetShip.type]?.name ?? targetShip.type)
+        : result.targetId;
 
   const damage =
     result.damageType === 'eliminated'
@@ -509,9 +515,13 @@ const effectsForOneResult = (
   const target = getCombatTargetEntity(r, gameState, previousState ?? null);
   if (!target) return local;
   const targetPos = hexToPixel(target.position, hexSize);
-  if (r.attackerIds.length > 0) {
-    const firstId = r.attackerIds[0];
-    const attackerPos = resolveAttackerPixel(firstId, gameState, map, hexSize);
+  for (const attackerId of r.attackerIds) {
+    const attackerPos = resolveAttackerPixel(
+      attackerId,
+      gameState,
+      map,
+      hexSize,
+    );
     if (attackerPos) {
       pushAttackerBeamEffects(local, r, targetPos, attackerPos, now);
     }

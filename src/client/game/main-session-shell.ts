@@ -327,6 +327,9 @@ export const createMainSessionShell = (
     get lastLoggedTurn() {
       return args.turnTelemetry.getLastLoggedTurn();
     },
+    get lastLoggedActivePlayer() {
+      return args.turnTelemetry.getLastLoggedActivePlayer();
+    },
     get isLocalGame() {
       return args.ctx.isLocalGame;
     },
@@ -337,7 +340,11 @@ export const createMainSessionShell = (
       return args.ctx.onboardingEntry;
     },
     onTurnLogged: (turnNumber, context) =>
-      args.turnTelemetry.onTurnLogged(turnNumber, context),
+      args.turnTelemetry.onTurnLogged(
+        turnNumber,
+        context,
+        args.ctx.gameState?.activePlayer,
+      ),
     logTurn: (turnNumber, playerLabel) =>
       args.ui.log.logTurn(turnNumber, playerLabel),
     beginCombat: () => beginCombat(args.actionDeps.combatDeps),
@@ -396,7 +403,17 @@ export const createMainSessionShell = (
       advanceToNextAttacker: () =>
         advanceToNextAttacker(args.actionDeps.combatDeps),
       startLocalGame: (scenario) =>
-        startLocalGameFromMain(networkDeps, scenario),
+        startLocalGameFromMain(
+          networkDeps,
+          scenario,
+          args.ctx.onboardingEntry === 'training'
+            ? {
+                title: 'Training Flight',
+                description:
+                  'A guided Easy Bi-Planetary mission. Follow the prompts to plot burns and land on the enemy world before the AI.',
+              }
+            : undefined,
+        ),
     });
   };
 

@@ -48,13 +48,6 @@ const validateAstrogationOrders = (
     }
 
     if (!isOrderableShip(ship)) {
-      if (
-        ship.control === 'captured' &&
-        order.burn === null &&
-        !order.overload
-      ) {
-        continue;
-      }
       return {
         code: ErrorCode.NOT_ALLOWED,
         message: 'Ship cannot receive astrogation orders',
@@ -64,7 +57,7 @@ const validateAstrogationOrders = (
     const burn = isDisabled ? null : order.burn;
     const overload = isDisabled ? null : (order.overload ?? null);
 
-    if (burn !== null && (burn < 0 || burn > 5)) {
+    if (burn !== null && (!Number.isInteger(burn) || burn < 0 || burn > 5)) {
       return {
         code: ErrorCode.INVALID_INPUT,
         message: 'Invalid burn direction',
@@ -78,7 +71,10 @@ const validateAstrogationOrders = (
       };
     }
 
-    if (overload !== null && (overload < 0 || overload > 5)) {
+    if (
+      overload !== null &&
+      (!Number.isInteger(overload) || overload < 0 || overload > 5)
+    ) {
       return {
         code: ErrorCode.INVALID_INPUT,
         message: 'Invalid overload direction',
@@ -221,7 +217,11 @@ export const processOrdnance = (
     if (shipError) return engineFailure(shipError.code, shipError.message);
 
     if (launch.ordnanceType === 'torpedo' && launch.torpedoAccel != null) {
-      if (launch.torpedoAccel < 0 || launch.torpedoAccel > 5) {
+      if (
+        !Number.isInteger(launch.torpedoAccel) ||
+        launch.torpedoAccel < 0 ||
+        launch.torpedoAccel > 5
+      ) {
         return engineFailure(
           ErrorCode.INVALID_INPUT,
           'Invalid torpedo acceleration direction',
@@ -284,6 +284,12 @@ export const processOrdnance = (
         : baseVelocity;
 
     const ordId = asOrdnanceId(`ord${nextOrdId++}`);
+    const inheritedGravity = (ship.pendingGravityEffects ?? []).map(
+      (effect) => ({
+        ...effect,
+        hex: { ...effect.hex },
+      }),
+    );
 
     state.ordnance.push({
       id: ordId,
@@ -294,7 +300,7 @@ export const processOrdnance = (
       velocity,
       turnsRemaining: ORDNANCE_LIFETIME,
       lifecycle: 'active',
-      pendingGravityEffects: [],
+      pendingGravityEffects: inheritedGravity,
     });
 
     engineEvents.push({
@@ -306,7 +312,10 @@ export const processOrdnance = (
       position: { ...ship.position },
       velocity: { ...velocity },
       turnsRemaining: ORDNANCE_LIFETIME,
-      pendingGravityEffects: [],
+      pendingGravityEffects: inheritedGravity.map((effect) => ({
+        ...effect,
+        hex: { ...effect.hex },
+      })),
     });
 
     ship.cargoUsed += mass;
