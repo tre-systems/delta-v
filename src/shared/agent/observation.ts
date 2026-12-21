@@ -5,6 +5,7 @@ import { isPlanetaryDefenseEnabled } from '../engine/util';
 import { HEX_DIRECTIONS } from '../hex';
 import { buildSolarSystemMap } from '../map-data';
 import { detectOrbit, predictDestination } from '../movement';
+import { deriveCapabilities } from '../scenario-capabilities';
 import type { GameState, PlayerId, SolarSystemMap } from '../types/domain';
 import type { C2S } from '../types/protocol';
 import { labelCandidates } from './candidate-labels';
@@ -53,9 +54,13 @@ export const buildStateSummary = (
     extraObjParts.length > 0 ? `, ${extraObjParts.join(', ')}` : '';
   lines.push(`Objective: target=${targetLabel}, home=${homeLabel}${extraObj}`);
 
-  if (isPlanetaryDefenseEnabled(state)) {
+  if (
+    deriveCapabilities(state.scenarioRules).combatEnabled &&
+    isPlanetaryDefenseEnabled(state)
+  ) {
+    const ownBases = new Set(player.bases);
     const activeEnemyBases = state.players[opponentId].bases.filter(
-      (key) => !state.destroyedBases.includes(key),
+      (key) => !ownBases.has(key) && !state.destroyedBases.includes(key),
     );
     if (activeEnemyBases.length > 0) {
       lines.push(

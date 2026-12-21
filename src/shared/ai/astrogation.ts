@@ -10,6 +10,7 @@ import {
   skipLogistics,
   skipOrdnance,
 } from '../engine/game-engine';
+import { isPlanetaryDefenseEnabled } from '../engine/util';
 import { type HexKey, hexAdd, hexDistance, hexKey, hexVecLength } from '../hex';
 import { bodyHasGravity, findBaseHexes } from '../map-data';
 import { computeCourse, detectOrbit } from '../movement';
@@ -1164,6 +1165,17 @@ export const aiAstrogation = (
             next: hexAdd(ord.position, ord.velocity),
           }))
       : [];
+  const ownBases = new Set(player.bases);
+  const enemyBaseDefenseHexes =
+    difficulty !== 'easy' &&
+    caps.combatEnabled &&
+    isPlanetaryDefenseEnabled(state)
+      ? new Set(
+          state.players[playerId === 0 ? 1 : 0].bases.filter(
+            (key) => !ownBases.has(key) && !state.destroyedBases.includes(key),
+          ),
+        )
+      : new Set<string>();
   const objectiveRaceOpponent =
     !caps.isCheckpointRace &&
     !caps.targetWinRequiresPassengers &&
@@ -1916,7 +1928,11 @@ export const aiAstrogation = (
         score += (newFuelMargin - currentFuelMargin) * 70;
         score += (currentDist - newDist) * 45;
 
-        if (fuelAfterCourse <= 1 && course.outcome !== 'landing') {
+        if (
+          fuelAfterCourse <= 1 &&
+          course.outcome !== 'landing' &&
+          !(currentSpeed === 0 && opt.burn !== null && fuelAfterCourse === 1)
+        ) {
           score -= 420;
         }
 
@@ -2248,6 +2264,24 @@ export const aiAstrogation = (
             score -= basePenalty * 0.75 * dodgeScale;
           }
         }
+      }
+
+      // Prefer non-base hexes over ending a turn non-landed on an active enemy
+      // planetary base hex (BASE_FIRE_RANGE = 0, automatic 2:1 base defense
+      // fire), especially when drifting would crash into the planet if disabled.
+      // Keep the penalty mild enough that fleets never stall outside a base.
+      if (
+        enemyBaseDefenseHexes.size > 0 &&
+        course.outcome !== 'landing' &&
+        enemyBaseDefenseHexes.has(hexKey(course.destination)) &&
+        !SHIP_STATS[ship.type]?.operatesWhileDisabled
+      ) {
+        const baseScale = difficulty === 'hard' ? 1.0 : 0.35;
+        const simAfter = projectShipAfterCourse(ship, course);
+        const driftAfter = computeCourse(simAfter, null, map, {
+          destroyedBases: state.destroyedBases,
+        });
+        score -= (driftAfter.outcome === 'crash' ? 280 : 90) * baseScale;
       }
       const interceptTiebreak = interceptPreference.tiebreak;
       scalarCandidates.push({

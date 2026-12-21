@@ -168,6 +168,23 @@ describe('renderer toast helpers', () => {
       color: '#ff4444',
       variant: 'secondary',
     });
+
+    const ownedLines = buildCombatResultToastLines(
+      [
+        createCombatResult({
+          targetId: asShipId('ship-1'),
+          damageType: 'disabled',
+          counterattack: createCombatResult({
+            targetId: asShipId('enemy'),
+            damageType: 'eliminated',
+          }),
+        }),
+      ],
+      state,
+      0,
+    );
+    expect(ownedLines[0].text).toContain('Your ');
+    expect(ownedLines[1].text).toContain('Enemy ');
   });
 
   it('fades toast alpha over the final second', () => {

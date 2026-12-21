@@ -1622,6 +1622,7 @@ describe('Wave 1B combat, hazard, counterattack, and base defense fixes', () => 
       findBaseHex,
     );
     state.activePlayer = 0;
+    state.scenarioRules.planetaryDefenseEnabled = true;
     state.players[0].bases = [hexKey(ioBase)];
     state.ships[0].lifecycle = 'landed';
     state.ships[1].lifecycle = 'active';
@@ -1818,6 +1819,7 @@ describe('Wave 1B combat, hazard, counterattack, and base defense fixes', () => 
     );
     state.phase = 'combat';
     state.activePlayer = 0;
+    state.scenarioRules.planetaryDefenseEnabled = true;
     state.ordnance = [
       makeOrdnance({
         id: asOrdnanceId('nuke-near'),

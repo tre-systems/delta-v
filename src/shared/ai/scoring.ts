@@ -208,7 +208,7 @@ export const scoreNavigation = (
     needsLanding &&
     targetBody &&
     nextTurnDist <= cfg.navImminentLandingRange &&
-    hexVecLength(course.newVelocity) <= 1
+    hexVecLength(course.newVelocity) === 1
   ) {
     score += cfg.navImminentLandingBonus * mult;
   } else if (
@@ -232,7 +232,7 @@ export const scoreNavigation = (
     const speed = hexVecLength(course.newVelocity);
 
     score += (currentDist - newDist) * cfg.navTargetLandingBonus * 0.08;
-    if (speed <= 1) {
+    if (speed === 1) {
       score +=
         Math.max(0, 2 - nextTurnDist) * cfg.navImminentLandingBonus * mult;
     }

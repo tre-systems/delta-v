@@ -1146,14 +1146,22 @@ describe('aiAstrogation', () => {
         type: 'astrogationOrder',
         shipId: carrier.id,
         targetHex: venus.center,
-        burn: carrierOrder.burn,
+        burn: expect.any(Number),
         overload: null,
       },
     });
     expect(carrierOrder.burn).not.toBeNull();
-    expect(hexDistance(course.destination, venus.center)).toBeLessThan(
-      hexDistance(carrier.position, venus.center),
-    );
+    expect(course.outcome).not.toBe('crash');
+    const projectedCarrier = {
+      ...carrier,
+      position: course.destination,
+      velocity: course.newVelocity,
+      pendingGravityEffects: course.enteredGravityEffects,
+    };
+    const nextDrift = computeCourse(projectedCarrier, null, map, {
+      destroyedBases: fixture.state.destroyedBases,
+    });
+    expect(nextDrift.outcome).not.toBe('crash');
   });
 
   it('convoy: passenger carrier avoids a boundary-doomed solar slingshot', () => {

@@ -272,7 +272,7 @@ its balance is being tuned.
 
 - **Players:** 2
 - **Setup:** Player 1 starts with a corvette on Mars; Player 2 starts with a corvette on Venus.
-- **Goal:** Navigate to the other player's starting world and land.
+- **Goal:** Navigate to the other player's starting world and land (planetary defense disabled for a cleaner beginner race).
 - **Teaches:** vector movement, fuel management, gravity assists, orbital mechanics.
 
 ### Duel (combat training)

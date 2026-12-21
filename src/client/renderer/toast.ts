@@ -4,6 +4,7 @@ import type {
   CombatResult,
   GameState,
   MovementEvent,
+  PlayerId,
 } from '../../shared/types/domain';
 import { matchEqOr } from '../../shared/util';
 import { formatCombatResult } from './combat';
@@ -98,10 +99,11 @@ export const formatMovementEventToast = (
 export const buildCombatResultToastLines = (
   results: CombatResult[],
   state: GameState,
+  viewerPlayerId?: PlayerId,
 ): ToastLine[] =>
   results.flatMap((result) => {
     const primary: ToastLine = {
-      text: formatCombatResult(result, state),
+      text: formatCombatResult(result, state, viewerPlayerId),
       color: getDamageColor(result.damageType),
       variant: 'primary',
     };
@@ -113,7 +115,7 @@ export const buildCombatResultToastLines = (
     return [
       primary,
       {
-        text: `Counter: ${formatCombatResult(result.counterattack, state)}`,
+        text: `Counter: ${formatCombatResult(result.counterattack, state, viewerPlayerId)}`,
         color: getDamageColor(result.counterattack.damageType),
         variant: 'secondary',
       },
@@ -188,6 +190,7 @@ export type DrawCombatResultsToastOverlayInput = {
   ctx: CanvasRenderingContext2D;
   results: CombatResult[];
   gameState: GameState;
+  viewerPlayerId?: PlayerId;
   now: number;
   screenW: number;
   showStart: number;
@@ -197,7 +200,16 @@ export type DrawCombatResultsToastOverlayInput = {
 export const drawCombatResultsToastOverlay = (
   input: DrawCombatResultsToastOverlayInput,
 ): void => {
-  const { ctx, results, gameState, now, screenW, showStart, showUntil } = input;
+  const {
+    ctx,
+    results,
+    gameState,
+    viewerPlayerId,
+    now,
+    screenW,
+    showStart,
+    showUntil,
+  } = input;
   if (results.length === 0) return;
 
   const elapsed = now - showStart;
@@ -244,7 +256,11 @@ export const drawCombatResultsToastOverlay = (
     ctx.restore();
 
     let y = dieY + 38;
-    for (const line of buildCombatResultToastLines(results, must(gameState))) {
+    for (const line of buildCombatResultToastLines(
+      results,
+      must(gameState),
+      viewerPlayerId,
+    )) {
       const isSecondary = line.variant === 'secondary';
       ctx.font = isSecondary ? '11px monospace' : 'bold 12px monospace';
       const w = ctx.measureText(line.text).width;

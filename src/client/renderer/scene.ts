@@ -151,12 +151,12 @@ export const renderGravityIndicators = (
       zoom,
     );
     ctx.beginPath();
-    ctx.moveTo(p.x, p.y);
-    ctx.lineTo(p.x + (target.x - p.x) * 0.4, p.y + (target.y - p.y) * 0.4);
+    ctx.moveTo(p.x + (target.x - p.x) * 0.22, p.y + (target.y - p.y) * 0.22);
+    ctx.lineTo(p.x + (target.x - p.x) * 0.54, p.y + (target.y - p.y) * 0.54);
     ctx.stroke();
     ctx.setLineDash([]);
-    const ax = p.x + (target.x - p.x) * 0.4;
-    const ay = p.y + (target.y - p.y) * 0.4;
+    const ax = p.x + (target.x - p.x) * 0.54;
+    const ay = p.y + (target.y - p.y) * 0.54;
     const angle = Math.atan2(target.y - p.y, target.x - p.x);
     const headLen = 4;
     ctx.beginPath();

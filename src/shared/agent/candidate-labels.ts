@@ -12,6 +12,7 @@ import { isUnlimited, SHIP_STATS } from '../constants';
 import { isPlanetaryDefenseEnabled } from '../engine/util';
 import { HEX_DIRECTIONS, hexDistance, hexKey } from '../hex';
 import { computeCourse, detectOrbit } from '../movement';
+import { deriveCapabilities } from '../scenario-capabilities';
 import type {
   GameState,
   PlayerId,
@@ -151,13 +152,16 @@ const describeAstrogationDetails = (
 ): string => {
   const enemies = getEnemyShips(state, playerId);
   const opponentId = playerId === 0 ? 1 : 0;
-  const enemyBases = isPlanetaryDefenseEnabled(state)
-    ? new Set(
-        state.players[opponentId].bases.filter(
-          (key) => !state.destroyedBases.includes(key),
-        ),
-      )
-    : new Set<string>();
+  const ownBases = new Set(state.players[playerId].bases);
+  const enemyBases =
+    deriveCapabilities(state.scenarioRules).combatEnabled &&
+    isPlanetaryDefenseEnabled(state)
+      ? new Set(
+          state.players[opponentId].bases.filter(
+            (key) => !ownBases.has(key) && !state.destroyedBases.includes(key),
+          ),
+        )
+      : new Set<string>();
   const notes: string[] = [];
   let totalCost = 0;
   let totalFuelBefore = 0;

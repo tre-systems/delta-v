@@ -17,14 +17,16 @@ const SCENARIOS_INTERNAL = {
     },
     rules: {
       randomizeStartingPlayer: true,
+      planetaryDefenseEnabled: false,
     },
     players: [
       {
         ships: [
           {
             // P0 starts on Mars's NE base (-8, -6) and P1 starts on Venus's
-            // E base (-5, 7). With randomized starting player this gives a
-            // matched ~50/50 orbital race across both seats.
+            // SW base (-9, 9). With randomized starting player and planetary
+            // defense disabled, both sides have a symmetric 8-turn racing line
+            // (P0 wins when moving first, P1 wins when moving first).
             type: 'corvette',
             position: getBodyOffset('Mars', 1, -1),
             velocity: { dq: 0, dr: 0 },
@@ -39,7 +41,7 @@ const SCENARIOS_INTERNAL = {
         ships: [
           {
             type: 'corvette',
-            position: getBodyOffset('Venus', 2, 0),
+            position: getBodyOffset('Venus', -2, 2),
             velocity: { dq: 0, dr: 0 },
           },
         ],
@@ -468,8 +470,10 @@ const SCENARIOS_INTERNAL = {
       {
         ships: [
           {
+            // Mars SW base (-10, -4) balances the 5-body tour timing against
+            // Terra's E base (7, -5) across both starting-player orders.
             type: 'corvette',
-            position: { q: -9, r: -5 },
+            position: getBodyOffset('Mars', -1, 1),
             velocity: { dq: 0, dr: 0 },
           },
         ],

@@ -740,6 +740,12 @@ export const drawCourseMarkerView = (
     ctx.shadowBlur = marker.shadowBlur;
     ctx.shadowColor = marker.shadowColor;
   }
+  if (marker.label) {
+    ctx.fillStyle = 'rgba(6, 12, 24, 0.92)';
+    ctx.beginPath();
+    ctx.arc(marker.position.x, marker.position.y, marker.size, 0, Math.PI * 2);
+    ctx.fill();
+  }
   ctx.fillStyle = marker.fillColor;
   ctx.strokeStyle = marker.strokeColor;
   ctx.lineWidth = screenLineWidth(marker.lineWidth, zoom);

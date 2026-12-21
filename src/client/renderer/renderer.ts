@@ -213,6 +213,8 @@ export const createRenderer = (
           ctx: layerCtx,
           results: combatResults.results,
           gameState,
+          viewerPlayerId:
+            playerId === 0 || playerId === 1 ? playerId : undefined,
           now,
           screenW: w,
           showStart: combatResults.showStart,
