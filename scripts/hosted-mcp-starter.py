@@ -36,7 +36,10 @@ RENDEZVOUS_CODE = os.environ.get("RENDEZVOUS_CODE")
 
 def post_json(url: str, payload: object, headers: dict[str, str] | None = None) -> dict:
     body = json.dumps(payload).encode("utf-8")
-    request_headers = {"Content-Type": "application/json"}
+    request_headers = {
+        "Content-Type": "application/json",
+        "User-Agent": "delta-v-hosted-mcp-starter/1.0",
+    }
     if headers:
         request_headers.update(headers)
     request = urllib.request.Request(

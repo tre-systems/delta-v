@@ -54,21 +54,24 @@ export const collectEnteredGravityEffects = (
   path: HexCoord[],
   map: SolarSystemMap,
   weakGravityChoices: Record<HexKey, boolean> = {},
+  precomputedDefinite?: HexCoord[],
 ): GravityEffect[] => {
   const effects: GravityEffect[] = [];
   let prevWeakBody: string | null = null;
 
   if (path.length < 2) return effects;
 
-  const line = analyzeHexLine(path[0], path[path.length - 1]);
+  const definite =
+    precomputedDefinite ??
+    analyzeHexLine(path[0], path[path.length - 1]).definite;
 
   // Gravity only applies to "definite" hexes — those the path crosses
   // unambiguously under both nudge directions. Ambiguous pairs (hexside
   // grazes) are intentionally excluded per the SPEC: "gravity ignores
   // edge-grazes" (see hex.ts analyzeHexLine for the shared rule). LOS and
   // asteroid hazards make different choices about ambiguous hexes.
-  for (let i = 1; i < line.definite.length; i++) {
-    const coord = line.definite[i];
+  for (let i = 1; i < definite.length; i++) {
+    const coord = definite[i];
     const hex = map.hexes.get(hexKey(coord));
 
     if (!hex?.gravity) {
@@ -257,12 +260,13 @@ const checkCrash = (
   map: SolarSystemMap,
   landedAt: string | null,
   skipBody?: string,
+  precomputedDefinite?: HexCoord[],
 ): { crashed: true; crashBody: string; crashHex: HexCoord } | null => {
   if (path.length < 2) return null;
 
   const start = path[0];
   const end = path[path.length - 1];
-  const definite = analyzeHexLine(start, end).definite;
+  const definite = precomputedDefinite ?? analyzeHexLine(start, end).definite;
 
   for (let i = 1; i < definite.length; i++) {
     const coord = definite[i];
@@ -345,9 +349,12 @@ const buildOrbitalLandingCourse = (
   // planet's core to a far-side base.
   if (hexDistance(ship.position, baseHex) > 1) return null;
 
-  const landPath = hexLineDraw(ship.position, baseHex);
+  const landLine = analyzeHexLine(ship.position, baseHex);
+  const landPath = landLine.primary;
 
-  if (checkCrash(landPath, map, null)) return null;
+  if (checkCrash(landPath, map, null, undefined, landLine.definite)) {
+    return null;
+  }
 
   return {
     destination: baseHex,
@@ -361,6 +368,7 @@ const buildOrbitalLandingCourse = (
       landPath,
       map,
       weakGravityChoices,
+      landLine.definite,
     ),
     outcome: 'landing' as const,
     landedAt: orbitBody,
@@ -454,12 +462,14 @@ const computeNormalCourse = ({
   // skipping pending gravity deflections.
   if (land && fuelSpent === 1) {
     const currentOrbitBody = detectOrbit(ship, map);
-    const postBurnPath = hexLineDraw(ship.position, destination);
+    const postBurnLine = analyzeHexLine(ship.position, destination);
+    const postBurnPath = postBurnLine.primary;
     const postBurnVelocity = hexSubtract(destination, ship.position);
     const postBurnEnteredGravity = collectEnteredGravityEffects(
       postBurnPath,
       map,
       weakGravityChoices,
+      postBurnLine.definite,
     );
     const postBurnShip: Ship = {
       ...ship,
@@ -467,7 +477,13 @@ const computeNormalCourse = ({
       velocity: postBurnVelocity,
       pendingGravityEffects: postBurnEnteredGravity,
     };
-    const postBurnOrbitBody = !checkCrash(postBurnPath, map, null)
+    const postBurnOrbitBody = !checkCrash(
+      postBurnPath,
+      map,
+      null,
+      undefined,
+      postBurnLine.definite,
+    )
       ? detectOrbit(postBurnShip, map)
       : null;
     const orbitBody = currentOrbitBody ?? postBurnOrbitBody;
@@ -505,11 +521,13 @@ const computeNormalCourse = ({
     }
   }
 
-  const finalPath = hexLineDraw(ship.position, destination);
+  const finalLine = analyzeHexLine(ship.position, destination);
+  const finalPath = finalLine.primary;
   const enteredGravityEffects = collectEnteredGravityEffects(
     finalPath,
     map,
     weakGravityChoices,
+    finalLine.definite,
   );
   const newVelocity = hexSubtract(destination, ship.position);
 
@@ -522,7 +540,13 @@ const computeNormalCourse = ({
     destroyedBases,
     land,
   );
-  const crash = checkCrash(finalPath, map, landedAt);
+  const crash = checkCrash(
+    finalPath,
+    map,
+    landedAt,
+    undefined,
+    finalLine.definite,
+  );
 
   const base = {
     destination,

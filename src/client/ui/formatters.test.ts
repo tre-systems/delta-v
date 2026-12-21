@@ -132,6 +132,16 @@ describe('ui formatters', () => {
       text: 'Corsair struck an asteroid! [Roll: 5] -> Systems disabled for 1T',
       className: 'log-damage',
     });
+
+    expect(formatMovementEventEntry(asteroid, ships, 0)).toEqual({
+      text: 'Your Corsair struck an asteroid! [Roll: 5] -> Systems disabled for 1T',
+      className: 'log-damage',
+    });
+
+    expect(formatMovementEventEntry(asteroid, ships, 1)).toEqual({
+      text: 'Enemy Corsair struck an asteroid! [Roll: 5] -> Systems disabled for 1T',
+      className: 'log-damage',
+    });
   });
 
   it('formats combat results and counterattacks for the game log', () => {

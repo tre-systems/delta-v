@@ -234,7 +234,11 @@ export const createGameLogView = (deps: GameLogViewDeps): GameLogView => {
 
   const logMovementEvents = (events: MovementEvent[], ships: Ship[]): void => {
     for (const event of events) {
-      const entry = formatMovementEventEntry(event, ships);
+      const entry = formatMovementEventEntry(
+        event,
+        ships,
+        playerId as PlayerId | -1,
+      );
 
       if (entry) {
         logText(entry.text, entry.className);

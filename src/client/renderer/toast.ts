@@ -232,7 +232,7 @@ export const drawCombatResultsToastOverlay = (
     const shake = (1 - rollProgress) * 3;
     const shakeX = Math.sin(elapsed * 0.03) * shake;
     const shakeY = Math.cos(elapsed * 0.04) * shake;
-    const dieY = 160;
+    const dieY = 198;
     drawDieFace(ctx, centerX + shakeX, dieY + shakeY, displayValue, dieSize);
 
     ctx.font = 'bold 11px monospace';
@@ -247,7 +247,7 @@ export const drawCombatResultsToastOverlay = (
     const settleProgress = Math.min((elapsed - ROLL_DURATION) / 200, 1);
     const scale = 1 + (1 - settleProgress) * 0.15;
     const dieRoll = results[0].dieRoll;
-    const dieY = 160;
+    const dieY = 198;
 
     ctx.save();
     ctx.translate(centerX, dieY);
@@ -282,6 +282,7 @@ export type DrawMovementEventsToastOverlayInput = {
   ctx: CanvasRenderingContext2D;
   events: MovementEvent[];
   gameState: GameState | null;
+  viewerPlayerId?: PlayerId;
   now: number;
   screenW: number;
   showUntil: number;
@@ -290,17 +291,24 @@ export type DrawMovementEventsToastOverlayInput = {
 export const drawMovementEventsToastOverlay = (
   input: DrawMovementEventsToastOverlayInput,
 ): void => {
-  const { ctx, events, gameState, now, screenW, showUntil } = input;
+  const { ctx, events, gameState, viewerPlayerId, now, screenW, showUntil } =
+    input;
   if (events.length === 0) return;
   const alpha = getToastFadeAlpha(showUntil, now);
   ctx.save();
   ctx.globalAlpha = alpha;
-  let y = 104;
+  // Sit below #phaseAlert so ramming/mine/asteroid toasts aren't occluded by
+  // turn-transition banners.
+  let y = 172;
   for (const ev of events) {
     const ship = gameState?.ships.find((s) => s.id === ev.shipId);
-    const shipName = ship
+    const baseName = ship
       ? (SHIP_STATS[ship.type]?.name ?? ship.type)
       : ev.shipId;
+    const shipName =
+      ship && (viewerPlayerId === 0 || viewerPlayerId === 1)
+        ? `${ship.owner === viewerPlayerId ? 'Your' : 'Enemy'} ${baseName}`
+        : baseName;
     const line = formatMovementEventToast(ev, shipName);
     if (!line) continue;
     ctx.font = 'bold 12px monospace';

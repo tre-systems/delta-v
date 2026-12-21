@@ -230,6 +230,8 @@ export const createRenderer = (
           ctx: layerCtx,
           events: movementEvents.events,
           gameState,
+          viewerPlayerId:
+            playerId === 0 || playerId === 1 ? playerId : undefined,
           now,
           screenW: w,
           showUntil: movementEvents.showUntil,

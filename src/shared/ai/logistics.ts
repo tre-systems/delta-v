@@ -144,13 +144,14 @@ const scorePassengerCarrier = (
   playerId: PlayerId,
   state: GameState,
   map: SolarSystemMap,
+  arrivalOdds?: number,
 ): number => {
   const stats = SHIP_STATS[ship.type];
 
   if (!stats) return -Infinity;
 
   return (
-    scorePassengerArrivalOdds(ship, playerId, state, map) +
+    (arrivalOdds ?? scorePassengerArrivalOdds(ship, playerId, state, map)) +
     stats.combat * 8 +
     (stats.canOverload ? 16 : 0) +
     freePassengerCapacity(ship) * 2 +
@@ -498,6 +499,14 @@ export const chooseLogisticsTransferPlan = (
   doctrine: AIDoctrineContext = buildAIDoctrineContext(state, playerId, map),
 ): PlanDecision<LogisticsTransferPlanAction> | null => {
   const player = state.players[playerId];
+  const arrivalOddsCache = new Map<string, number>();
+  const getArrivalOdds = (ship: Ship): number => {
+    const cached = arrivalOddsCache.get(ship.id);
+    if (cached !== undefined) return cached;
+    const value = scorePassengerArrivalOdds(ship, playerId, state, map);
+    arrivalOddsCache.set(ship.id, value);
+    return value;
+  };
   const candidates = getTransferEligiblePairs(state, playerId).flatMap<
     PlanCandidate<LogisticsTransferPlanAction>
   >((pair) => {
@@ -522,29 +531,21 @@ export const chooseLogisticsTransferPlan = (
         );
 
       if (!threatenedDuringCombat) {
+        const sourceArrival = getArrivalOdds(pair.source);
+        const targetArrival = getArrivalOdds(pair.target);
         const sourceValue = scorePassengerCarrier(
           pair.source,
           playerId,
           state,
           map,
+          sourceArrival,
         );
         const targetValue = scorePassengerCarrier(
           pair.target,
           playerId,
           state,
           map,
-        );
-        const sourceArrival = scorePassengerArrivalOdds(
-          pair.source,
-          playerId,
-          state,
-          map,
-        );
-        const targetArrival = scorePassengerArrivalOdds(
-          pair.target,
-          playerId,
-          state,
-          map,
+          targetArrival,
         );
         const sourceCanFight = canAttack(pair.source);
         const targetCanFight = canAttack(pair.target);
@@ -719,6 +720,14 @@ export const getPassengerTransferFormationOrders = (
   }
 
   const sharedOrders = new Map<string, AstrogationOrder>();
+  const arrivalOddsCache = new Map<string, number>();
+  const getArrivalOdds = (ship: Ship): number => {
+    const cached = arrivalOddsCache.get(ship.id);
+    if (cached !== undefined) return cached;
+    const value = scorePassengerArrivalOdds(ship, playerId, state, map);
+    arrivalOddsCache.set(ship.id, value);
+    return value;
+  };
 
   for (const pair of getTransferEligiblePairs(state, playerId)) {
     if (
@@ -737,12 +746,14 @@ export const getPassengerTransferFormationOrders = (
       playerId,
       state,
       map,
+      getArrivalOdds(pair.source),
     );
     const targetScore = scorePassengerCarrier(
       pair.target,
       playerId,
       state,
       map,
+      getArrivalOdds(pair.target),
     );
 
     if (targetScore <= sourceScore + 10) {

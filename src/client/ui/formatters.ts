@@ -138,9 +138,13 @@ export const getPhaseAlertCopy = (
 export const formatMovementEventEntry = (
   event: MovementEvent,
   ships: Ship[],
+  viewerPlayerId?: PlayerId | -1,
 ): LogEntryView | null => {
   const ship = ships.find((candidate) => candidate.id === event.shipId) ?? null;
-  const name = getShipName(ship, event.shipId);
+  const name =
+    viewerPlayerId !== undefined
+      ? getOwnedShipName(ship, event.shipId, viewerPlayerId)
+      : getShipName(ship, event.shipId);
 
   switch (event.type) {
     case 'crash':

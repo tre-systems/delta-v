@@ -8,6 +8,7 @@ import type {
 } from '../../shared/types/domain';
 import {
   buildCombatResultToastLines,
+  drawMovementEventsToastOverlay,
   formatMovementEventToast,
   getToastFadeAlpha,
 } from './toast';
@@ -168,6 +169,39 @@ describe('renderer toast helpers', () => {
       color: '#ff4444',
       variant: 'secondary',
     });
+
+    const drawnTexts: string[] = [];
+    const mockCtx = {
+      save: () => {},
+      restore: () => {},
+      fillRect: () => {},
+      measureText: (t: string) => ({ width: t.length * 7 }),
+      fillText: (t: string) => {
+        drawnTexts.push(t);
+      },
+      globalAlpha: 1,
+      font: '',
+      fillStyle: '',
+      textAlign: 'left',
+    } as unknown as CanvasRenderingContext2D;
+
+    drawMovementEventsToastOverlay({
+      ctx: mockCtx,
+      events: [
+        createMovementEvent({ shipId: asShipId('ship-1'), type: 'ramming' }),
+        createMovementEvent({
+          shipId: asShipId('enemy'),
+          type: 'mineDetonation',
+        }),
+      ],
+      gameState: state,
+      viewerPlayerId: 0,
+      now: 1000,
+      screenW: 1280,
+      showUntil: 4000,
+    });
+    expect(drawnTexts[0]).toMatch(/^Your /);
+    expect(drawnTexts[1]).toMatch(/^Mine hit Enemy /);
 
     const ownedLines = buildCombatResultToastLines(
       [

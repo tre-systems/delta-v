@@ -263,7 +263,7 @@ export const planShortHorizonMovementToHex = (
     fuelSpent: number;
   }> = [{ ship, firstBurn: null, turns: 0, fuelSpent: 0 }];
   let head = 0;
-  const seen = new Set<string>();
+  const seen = new Set<string>([compactShipMotionKey(ship)]);
   let bestPlan: ShortHorizonMovementPlan | null = null;
   let bestCost = Number.POSITIVE_INFINITY;
 

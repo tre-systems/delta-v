@@ -131,16 +131,6 @@ export const hexNeighbors = ({ q, r }: HexCoord): HexCoord[] =>
 // (inclusive). Uses linear interpolation in cube space
 // with epsilon nudge for boundary consistency.
 
-const cubeLerp = (
-  a: CubeCoord,
-  b: CubeCoord,
-  t: number,
-): { q: number; r: number; s: number } => ({
-  q: a.q + (b.q - a.q) * t,
-  r: a.r + (b.r - a.r) * t,
-  s: a.s + (b.s - a.s) * t,
-});
-
 const HEX_LINE_NUDGE_EPS = 1e-6;
 
 const hexLineDrawWithNudge = (
@@ -170,12 +160,22 @@ const hexLineDrawWithNudge = (
     s: bc.s - 3 * eps,
   };
 
-  return Array.from({ length: n + 1 }, (_, i) => {
-    const t = i / n;
-    const lerped = cubeLerp(aNudged, bNudged, t);
+  const out = new Array<HexCoord>(n + 1);
+  const invN = 1 / n;
+  const dq = bNudged.q - aNudged.q;
+  const dr = bNudged.r - aNudged.r;
+  const ds = bNudged.s - aNudged.s;
 
-    return cubeRound(lerped.q, lerped.r, lerped.s);
-  });
+  for (let i = 0; i <= n; i++) {
+    const t = i * invN;
+    out[i] = cubeRound(
+      aNudged.q + dq * t,
+      aNudged.r + dr * t,
+      aNudged.s + ds * t,
+    );
+  }
+
+  return out;
 };
 
 export const hexLineDraw = (a: HexCoord, b: HexCoord): HexCoord[] =>
@@ -208,6 +208,29 @@ export interface HexLineAnalysis {
 export const analyzeHexLine = (a: HexCoord, b: HexCoord): HexLineAnalysis => {
   const primary = hexLineDrawWithNudge(a, b, HEX_LINE_NUDGE_EPS);
   const alternate = hexLineDrawWithNudge(a, b, -HEX_LINE_NUDGE_EPS);
+  const length = Math.min(primary.length, alternate.length);
+  let identical = primary.length === alternate.length;
+
+  if (identical) {
+    for (let i = 0; i < length; i++) {
+      if (!hexEqual(primary[i], alternate[i])) {
+        identical = false;
+        break;
+      }
+    }
+  }
+
+  if (identical) {
+    const definite: HexCoord[] = [];
+    for (let i = 0; i < primary.length; i++) {
+      const hex = primary[i];
+      if (i === 0 || !hexEqual(hex, primary[i - 1])) {
+        definite.push(hex);
+      }
+    }
+    return { primary, alternate, definite, ambiguousPairs: [] };
+  }
+
   const alternateKeys = new Set(alternate.map(hexKey));
   const seenDefinite = new Set<string>();
   const definite: HexCoord[] = [];
@@ -224,7 +247,6 @@ export const analyzeHexLine = (a: HexCoord, b: HexCoord): HexLineAnalysis => {
 
   const seenPairs = new Set<string>();
   const ambiguousPairs: Array<[HexCoord, HexCoord]> = [];
-  const length = Math.min(primary.length, alternate.length);
 
   for (let i = 0; i < length; i++) {
     if (hexEqual(primary[i], alternate[i])) continue;

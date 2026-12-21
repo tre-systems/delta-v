@@ -1936,6 +1936,18 @@ export const aiAstrogation = (
           score -= 420;
         }
 
+        // Break stationary stalls off-base (e.g. sitting at (-7, 4) with v=0
+        // outside Venus (-7, 5) where every direct burn costs fuel without
+        // reducing distance or entering orbit).
+        if (
+          currentSpeed === 0 &&
+          ship.lifecycle !== 'landed' &&
+          currentDist > 0 &&
+          opt.burn === null
+        ) {
+          score -= 220;
+        }
+
         if (newDist <= 2 && course.outcome !== 'landing') {
           if (newSpeed > 1) {
             score -= (newSpeed - 1) * 110;
