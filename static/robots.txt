@@ -1,8 +1,10 @@
 User-agent: *
 Allow: /
 Disallow: /api/
+Disallow: /error
 Disallow: /mcp
 Disallow: /oauth/
+Disallow: /telemetry
 Disallow: /ws/
 
 Sitemap: https://delta-v.tre.systems/sitemap.xml

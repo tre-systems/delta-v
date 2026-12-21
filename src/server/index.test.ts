@@ -1154,7 +1154,7 @@ describe('/error endpoint', () => {
     expect(bindArgs[2]).toBe('client_error');
   });
 
-  it('rejects non-POST requests', async () => {
+  it('rejects non-POST requests with 405 and noindex', async () => {
     const { env } = createEnv();
 
     const response = await worker.fetch(
@@ -1163,9 +1163,9 @@ describe('/error endpoint', () => {
       mockCtx(),
     );
 
-    // GET /error falls through to static assets
-    expect(response.status).toBe(200);
-    expect(await response.text()).toBe('asset ok');
+    expect(response.status).toBe(405);
+    expect(response.headers.get('Allow')).toBe('POST, OPTIONS');
+    expect(response.headers.get('X-Robots-Tag')).toBe('noindex');
   });
 
   it('rejects non-JSON content type with 415', async () => {
@@ -1259,6 +1259,26 @@ describe('/error endpoint', () => {
     );
 
     expect(response.status).toBe(403);
+  });
+
+  it('rejects GET/HEAD on /telemetry and /error with 405 and noindex', async () => {
+    const { env } = createEnv();
+
+    for (const [path, method] of [
+      ['/telemetry', 'GET'],
+      ['/telemetry', 'HEAD'],
+      ['/error', 'HEAD'],
+    ] as const) {
+      const response = await worker.fetch(
+        new Request(`https://delta-v.tre.systems${path}`, { method }),
+        env as unknown as Env,
+        mockCtx(),
+      );
+
+      expect(response.status).toBe(405);
+      expect(response.headers.get('Allow')).toBe('POST, OPTIONS');
+      expect(response.headers.get('X-Robots-Tag')).toBe('noindex');
+    }
   });
 });
 
@@ -1434,6 +1454,26 @@ describe('/telemetry endpoint', () => {
     );
 
     expect(response.status).toBe(403);
+  });
+
+  it('rejects GET/HEAD on /telemetry and /error with 405 and noindex', async () => {
+    const { env } = createEnv();
+
+    for (const [path, method] of [
+      ['/telemetry', 'GET'],
+      ['/telemetry', 'HEAD'],
+      ['/error', 'HEAD'],
+    ] as const) {
+      const response = await worker.fetch(
+        new Request(`https://delta-v.tre.systems${path}`, { method }),
+        env as unknown as Env,
+        mockCtx(),
+      );
+
+      expect(response.status).toBe(405);
+      expect(response.headers.get('Allow')).toBe('POST, OPTIONS');
+      expect(response.headers.get('X-Robots-Tag')).toBe('noindex');
+    }
   });
 });
 

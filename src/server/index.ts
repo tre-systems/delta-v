@@ -632,6 +632,20 @@ const fetchHandler = async (
       return telemetryResponse;
     }
 
+    if (url.pathname === '/error' || url.pathname === '/telemetry') {
+      return jsonError(
+        405,
+        'method_not_allowed',
+        'Use POST on this endpoint.',
+        {
+          headers: {
+            Allow: 'POST, OPTIONS',
+            'X-Robots-Tag': 'noindex',
+          },
+        },
+      );
+    }
+
     const wsMatch = url.pathname.match(/^\/ws\/([A-Z0-9]{5})$/);
     if (wsMatch) {
       if (
