@@ -6,6 +6,7 @@ import {
   type SimulationFailureCapture,
 } from '../../scripts/simulate-ai';
 import type {
+  AIDifficulty,
   AstrogationPlanTraceCollector,
   OrdnancePlanTraceCollector,
 } from './ai';
@@ -31,7 +32,6 @@ import {
   aiAstrogation as rawAiAstrogation,
   aiOrdnance as rawAiOrdnance,
 } from './ai';
-import type { AIDifficulty } from './ai/types';
 import type {
   AstrogationOrder,
   GameState,

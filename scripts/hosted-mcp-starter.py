@@ -66,7 +66,7 @@ class HostedMcpClient:
         return {
             "Authorization": f"Bearer {self.agent_token}",
             "Accept": "application/json, text/event-stream",
-            "MCP-Protocol-Version": "2025-11-25",
+            "MCP-Protocol-Version": "2026-07-28",
         }
 
     def _issue_agent_token(self) -> str:
@@ -103,7 +103,7 @@ class HostedMcpClient:
         self._rpc(
             "initialize",
             {
-                "protocolVersion": "2025-11-25",
+                "protocolVersion": "2026-07-28",
                 "capabilities": {},
                 "clientInfo": {
                     "name": "delta-v-hosted-mcp-starter",

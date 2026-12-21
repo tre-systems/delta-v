@@ -47,12 +47,6 @@ export interface RatingUpdate {
   b: Rating;
 }
 
-export const newRating = (): Rating => ({
-  rating: DEFAULT_RATING,
-  rd: DEFAULT_RD,
-  volatility: DEFAULT_VOLATILITY,
-});
-
 const g = (phi: number): number =>
   1 / Math.sqrt(1 + (3 * phi * phi) / (Math.PI * Math.PI));
 
@@ -159,19 +153,5 @@ export const updateRating = (
   return {
     a: stepOnce(muA, phiA, a.volatility, muB, phiB, outcome),
     b: stepOnce(muB, phiB, b.volatility, muA, phiA, flipped),
-  };
-};
-
-// Inactivity step for a player who did not play in a rating
-// period. Grows RD toward DEFAULT_RD without touching rating.
-// Not used in the per-match online flow but available for batch
-// jobs or future rating-period models.
-export const applyInactivity = (r: Rating): Rating => {
-  const phi = r.rd / SCALE;
-  const phiStar = Math.sqrt(phi * phi + r.volatility * r.volatility);
-  return {
-    rating: r.rating,
-    rd: Math.min(SCALE * phiStar, DEFAULT_RD),
-    volatility: r.volatility,
   };
 };

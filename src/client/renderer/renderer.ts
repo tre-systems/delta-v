@@ -17,23 +17,27 @@ import {
   collectAnimatedHexes,
   createMovementAnimationManager,
 } from './animation';
-import { createCamera } from './camera';
-import { SPECTATOR_PLAYER_ID } from './colours';
-import { buildCombatEffectsForResults } from './combat-fx';
-import { drawAstrogationCoursePreviewLayer } from './course-draw';
-import { drawShipIcon, interpolatePath } from './draw';
+import {
+  createCamera,
+  frameCameraOnActivePlayer,
+  frameCameraOnAnimatedHexes,
+  frameCameraOnPlayerShips,
+} from './camera';
+import { buildCombatEffectsForResults } from './combat';
+import { drawAstrogationCoursePreviewLayer } from './course';
+import {
+  drawShipIcon,
+  interpolatePath,
+  SPECTATOR_PLAYER_ID,
+  screenLineWidth,
+} from './draw';
 import {
   type CombatEffect,
   drawCombatEffects,
   drawHexFlashes,
   type HexFlash,
 } from './effects';
-import {
-  frameCameraOnActivePlayer,
-  frameCameraOnAnimatedHexes,
-  frameCameraOnPlayerShips,
-} from './frame';
-import { drawMinimapOverlay } from './minimap-draw';
+import { drawMinimapOverlay } from './minimap';
 import {
   renderCombatOverlay,
   renderOrdnance,
@@ -53,20 +57,21 @@ import {
   renderStars,
   type Star,
 } from './scene';
-import { drawShipsLayer } from './ships';
 import {
+  drawAnimatedMovementPaths,
+  drawShipAndOrdnanceTrails,
+  drawShipsLayer,
+} from './ships';
+import {
+  drawStaticSceneWithCache,
   invalidateStaticSceneLayer,
   type StaticSceneLayer,
-} from './static-layer';
-import { drawStaticSceneWithCache } from './static-scene';
+} from './static-scene';
 import {
   drawCombatResultsToastOverlay,
   drawMovementEventsToastOverlay,
-} from './toast-draw';
-import { drawAnimatedMovementPaths, drawShipAndOrdnanceTrails } from './trails';
-import { buildBaseThreatZoneViews } from './vectors';
-import { drawVelocityVectorLayer } from './vel-draw';
-import { screenLineWidth } from './visibility';
+} from './toast';
+import { buildBaseThreatZoneViews, drawVelocityVectorLayer } from './vectors';
 
 export const HEX_SIZE = 28;
 

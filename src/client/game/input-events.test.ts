@@ -106,14 +106,12 @@ const createPlanning = (
   overloads: new Map(),
   weakGravityChoices: new Map(),
   landingShips: new Set<string>(),
-  torpedoAimingActive: false,
   torpedoAccel: null,
   torpedoAccelSteps: null,
   combatTargetId: null,
   combatTargetType: null,
   combatAttackerIds: [],
   combatAttackStrength: null,
-  queuedAttacks: [],
   acknowledgedShips: new Set<string>(),
   queuedOrdnanceLaunches: [],
   acknowledgedOrdnanceShips: new Set<string>(),
@@ -283,7 +281,6 @@ describe('interpretInput', () => {
       const torpHex = hexAdd({ q: 0, r: 0 }, HEX_DIRECTIONS[0]);
       const planning = createPlanning({
         selectedShipId: 'ship-0',
-        torpedoAimingActive: true,
       });
 
       const cmds = interpretInput(

@@ -18,7 +18,11 @@ import {
   findNearestBase,
   planShortHorizonMovementToHex,
 } from './common';
-import { AI_CONFIG, type AIDifficultyConfig } from './config';
+import {
+  AI_CONFIG,
+  type AIDifficulty,
+  type AIDifficultyConfig,
+} from './config';
 import { type AIDoctrineContext, buildAIDoctrineContext } from './doctrine';
 import {
   chooseBestPlan,
@@ -27,7 +31,6 @@ import {
   planEvaluation,
 } from './plans';
 import { scoreCourse } from './scoring';
-import type { AIDifficulty } from './types';
 
 const estimateDesiredFuel = (
   ship: Ship,

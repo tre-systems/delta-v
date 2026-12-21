@@ -12,7 +12,7 @@ import {
   rollD6,
 } from '../combat';
 import { ANTI_NUKE_ODDS, SHIP_STATS } from '../constants';
-import { hexDistance, hexKey } from '../hex';
+import { type HexKey, hexDistance, hexKey } from '../hex';
 import { combatTargetKey } from '../ids';
 import {
   type CombatAttack,
@@ -356,6 +356,101 @@ export const beginCombatPhase = (
     : { state, engineEvents };
 };
 
+const validateOrdnanceCombatTarget = (
+  state: GameState,
+  playerId: PlayerId,
+  attack: CombatAttack,
+  attackers: Ship[],
+  map: SolarSystemMap | undefined,
+): { target: Ordnance } | { error: EngineError } => {
+  if (attack.attackStrength != null) {
+    return engineFailure(
+      ErrorCode.INVALID_INPUT,
+      'Reduced-strength attacks are only supported against ships',
+    );
+  }
+  const target = state.ordnance.find((o) => o.id === attack.targetId);
+  if (
+    !target ||
+    target.owner === playerId ||
+    target.lifecycle === 'destroyed' ||
+    target.type !== 'nuke'
+  ) {
+    return engineFailure(ErrorCode.INVALID_TARGET, 'Invalid combat target');
+  }
+  if (
+    map &&
+    attackers.some((attacker) => !hasLineOfSightToTarget(attacker, target, map))
+  ) {
+    return engineFailure(
+      ErrorCode.NOT_ALLOWED,
+      'Attacker lacks line of sight to target',
+    );
+  }
+  return { target };
+};
+
+const validateShipCombatTarget = (
+  state: GameState,
+  playerId: PlayerId,
+  attack: CombatAttack,
+  attackers: Ship[],
+  map: SolarSystemMap | undefined,
+  existingTargetHexKey: HexKey | null,
+  remainingStrength: number,
+):
+  | { target: Ship; targetHexKey: HexKey; allocatedStrength: number }
+  | { error: EngineError } => {
+  const target = state.ships.find((s) => s.id === attack.targetId);
+  if (!target) {
+    return engineFailure(ErrorCode.INVALID_TARGET, 'Target ship not found');
+  }
+  if (target.owner === playerId) {
+    return engineFailure(ErrorCode.INVALID_TARGET, 'Cannot target own ship');
+  }
+  if (target.lifecycle !== 'active') {
+    return engineFailure(
+      ErrorCode.INVALID_TARGET,
+      `Target not active (${target.lifecycle})`,
+    );
+  }
+  if (!target.detected) {
+    return engineFailure(ErrorCode.INVALID_TARGET, 'Target is not detected');
+  }
+  const targetHexKey = hexKey(target.position);
+  if (existingTargetHexKey && existingTargetHexKey !== targetHexKey) {
+    return engineFailure(
+      ErrorCode.INVALID_INPUT,
+      'Split fire may only target ships in the same hex',
+    );
+  }
+  if (
+    attack.attackStrength != null &&
+    (!Number.isInteger(attack.attackStrength) ||
+      attack.attackStrength < 1 ||
+      attack.attackStrength > remainingStrength)
+  ) {
+    return engineFailure(
+      ErrorCode.INVALID_INPUT,
+      'Invalid declared attack strength',
+    );
+  }
+  if (
+    map &&
+    attackers.some((attacker) => !hasLineOfSight(attacker, target, map))
+  ) {
+    return engineFailure(
+      ErrorCode.NOT_ALLOWED,
+      'Attacker lacks line of sight to target',
+    );
+  }
+  return {
+    target,
+    targetHexKey,
+    allocatedStrength: attack.attackStrength ?? remainingStrength,
+  };
+};
+
 // Process combat attacks for the active player.
 export const processCombat = (
   inputState: GameState,
@@ -403,7 +498,7 @@ export const processCombat = (
     {
       maxStrength: number;
       allocatedStrength: number;
-      targetHexKey: string | null;
+      targetHexKey: HexKey | null;
       targetType: 'ship' | 'ordnance';
     }
   >();
@@ -518,107 +613,41 @@ export const processCombat = (
           'Split fire is only supported against ships in the same hex',
         );
       }
-
-      if (attack.attackStrength != null) {
-        return engineFailure(
-          ErrorCode.INVALID_INPUT,
-          'Reduced-strength attacks are only supported against ships',
-        );
-      }
-
-      const target = state.ordnance.find((o) => o.id === attack.targetId);
-
-      if (
-        !target ||
-        target.owner === playerId ||
-        target.lifecycle === 'destroyed' ||
-        target.type !== 'nuke'
-      ) {
-        return engineFailure(ErrorCode.INVALID_TARGET, 'Invalid combat target');
-      }
-
-      if (
-        map &&
-        attackers.some(
-          (attacker) => !hasLineOfSightToTarget(attacker, target, map),
-        )
-      ) {
-        return engineFailure(
-          ErrorCode.NOT_ALLOWED,
-          'Attacker lacks line of sight to target',
-        );
-      }
+      const validated = validateOrdnanceCombatTarget(
+        state,
+        playerId,
+        attack,
+        attackers,
+        map,
+      );
+      if ('error' in validated) return validated;
 
       group.allocatedStrength = group.maxStrength;
-
-      results.push(resolveAntiNukeAttack(attackers, target, rng));
-
+      results.push(resolveAntiNukeAttack(attackers, validated.target, rng));
       continue;
     }
 
-    const target = state.ships.find((s) => s.id === attack.targetId);
+    const validated = validateShipCombatTarget(
+      state,
+      playerId,
+      attack,
+      attackers,
+      map,
+      group.targetHexKey,
+      remainingStrength,
+    );
+    if ('error' in validated) return validated;
 
-    if (!target) {
-      return engineFailure(ErrorCode.INVALID_TARGET, 'Target ship not found');
-    }
-    if (target.owner === playerId) {
-      return engineFailure(ErrorCode.INVALID_TARGET, 'Cannot target own ship');
-    }
-    if (target.lifecycle !== 'active') {
-      return engineFailure(
-        ErrorCode.INVALID_TARGET,
-        `Target not active (${target.lifecycle})`,
-      );
-    }
-
-    if (!target.detected) {
-      return engineFailure(ErrorCode.INVALID_TARGET, 'Target is not detected');
-    }
-
-    const targetHexKey = hexKey(target.position);
-
-    if (group.targetHexKey && group.targetHexKey !== targetHexKey) {
-      return engineFailure(
-        ErrorCode.INVALID_INPUT,
-        'Split fire may only target ships in the same hex',
-      );
-    }
-
-    if (attack.attackStrength != null) {
-      if (
-        !Number.isInteger(attack.attackStrength) ||
-        attack.attackStrength < 1 ||
-        attack.attackStrength > remainingStrength
-      ) {
-        return engineFailure(
-          ErrorCode.INVALID_INPUT,
-          'Invalid declared attack strength',
-        );
-      }
-    }
-
-    if (
-      map &&
-      attackers.some((attacker) => !hasLineOfSight(attacker, target, map))
-    ) {
-      return engineFailure(
-        ErrorCode.NOT_ALLOWED,
-        'Attacker lacks line of sight to target',
-      );
-    }
-
-    const allocatedStrength = attack.attackStrength ?? remainingStrength;
-
-    group.targetHexKey = targetHexKey;
-    group.allocatedStrength += allocatedStrength;
+    group.targetHexKey = validated.targetHexKey;
+    group.allocatedStrength += validated.allocatedStrength;
 
     const resolution = resolveCombat(
       attackers,
-      target,
+      validated.target,
       state.ships,
       rng,
       map,
-      allocatedStrength,
+      validated.allocatedStrength,
     );
 
     results.push(toCombatResult(resolution));
@@ -725,66 +754,16 @@ export const processSingleCombat = (
         'An attacking group cannot split fire between ship and ordnance targets',
       );
     }
-
-    if (attack.attackStrength != null) {
-      return engineFailure(
-        ErrorCode.INVALID_INPUT,
-        'Reduced-strength attacks are only supported against ships',
-      );
-    }
-    const target = state.ordnance.find((o) => o.id === attack.targetId);
-    if (
-      !target ||
-      target.owner === playerId ||
-      target.lifecycle === 'destroyed' ||
-      target.type !== 'nuke'
-    ) {
-      return engineFailure(ErrorCode.INVALID_TARGET, 'Invalid combat target');
-    }
-    if (
-      attackers.some(
-        (attacker) => !hasLineOfSightToTarget(attacker, target, map),
-      )
-    ) {
-      return engineFailure(
-        ErrorCode.NOT_ALLOWED,
-        'Attacker lacks line of sight to target',
-      );
-    }
-    results.push(resolveAntiNukeAttack(attackers, target, rng));
+    const validated = validateOrdnanceCombatTarget(
+      state,
+      playerId,
+      attack,
+      attackers,
+      map,
+    );
+    if ('error' in validated) return validated;
+    results.push(resolveAntiNukeAttack(attackers, validated.target, rng));
   } else {
-    const target = state.ships.find((s) => s.id === attack.targetId);
-    if (!target) {
-      return engineFailure(ErrorCode.INVALID_TARGET, 'Target ship not found');
-    }
-    if (target.owner === playerId) {
-      return engineFailure(ErrorCode.INVALID_TARGET, 'Cannot target own ship');
-    }
-    if (target.lifecycle !== 'active') {
-      return engineFailure(
-        ErrorCode.INVALID_TARGET,
-        `Target not active (${target.lifecycle})`,
-      );
-    }
-    if (!target.detected) {
-      return engineFailure(ErrorCode.INVALID_TARGET, 'Target is not detected');
-    }
-    if (attackers.some((attacker) => !hasLineOfSight(attacker, target, map))) {
-      return engineFailure(
-        ErrorCode.NOT_ALLOWED,
-        'Attacker lacks line of sight to target',
-      );
-    }
-
-    const targetHexKey = hexKey(target.position);
-
-    if (existingGroup && existingGroup.targetHexKey !== targetHexKey) {
-      return engineFailure(
-        ErrorCode.INVALID_INPUT,
-        'Split fire may only target ships in the same hex',
-      );
-    }
-
     const canTrackSplitGroup = areAttackersInSameHex(attackers);
     const maxStrength =
       existingGroup?.maxStrength ??
@@ -800,31 +779,29 @@ export const processSingleCombat = (
       );
     }
 
-    if (
-      attack.attackStrength != null &&
-      (!Number.isInteger(attack.attackStrength) ||
-        attack.attackStrength < 1 ||
-        attack.attackStrength > remainingStrength)
-    ) {
-      return engineFailure(
-        ErrorCode.INVALID_INPUT,
-        'Invalid declared attack strength',
-      );
-    }
+    const validated = validateShipCombatTarget(
+      state,
+      playerId,
+      attack,
+      attackers,
+      map,
+      existingGroup?.targetHexKey ?? null,
+      remainingStrength,
+    );
+    if ('error' in validated) return validated;
 
-    const allocatedStrength = attack.attackStrength ?? remainingStrength;
     const resolution = resolveCombat(
       attackers,
-      target,
+      validated.target,
       state.ships,
       rng,
       map,
-      allocatedStrength,
+      validated.allocatedStrength,
     );
     results.push(toCombatResult(resolution));
 
     const nextAllocated =
-      (existingGroup?.allocatedStrength ?? 0) + allocatedStrength;
+      (existingGroup?.allocatedStrength ?? 0) + validated.allocatedStrength;
 
     if (canTrackSplitGroup && nextAllocated < maxStrength) {
       state.combatAttackGroupsThisPhase = [
@@ -835,7 +812,7 @@ export const processSingleCombat = (
         ),
         {
           attackerIds: [...attack.attackerIds],
-          targetHexKey,
+          targetHexKey: validated.targetHexKey,
           targetType: 'ship',
           maxStrength,
           allocatedStrength: nextAllocated,

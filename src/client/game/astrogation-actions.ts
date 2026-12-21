@@ -2,21 +2,165 @@ import {
   getOrderableShipsForPlayer,
   isOrderableShip,
 } from '../../shared/engine/util';
-import type { HexCoord } from '../../shared/hex';
+import { type HexCoord, type HexKey, hexDistance } from '../../shared/hex';
+import { computeCourse } from '../../shared/movement';
 import type {
+  AstrogationOrder,
   GameState,
   PlayerId,
+  Ship,
   SolarSystemMap,
 } from '../../shared/types/domain';
 import { playCancel, playConfirm, playInvalid, playSelect } from '../audio';
-import { buildAstrogationOrders } from './astrogation-orders';
-import { deriveBurnChangePlan } from './burn';
-import { planFleetSteer } from './fleet-steer';
 import type {
   AstrogationPlanningStore,
   PlanningSelectionStore,
 } from './planning';
 import type { GameTransport } from './transport';
+import type { AstrogationOrdersPlanningSnapshot } from './types';
+
+export const buildAstrogationOrders = (
+  state: GameState,
+  playerId: PlayerId | -1,
+  planning: AstrogationOrdersPlanningSnapshot,
+): AstrogationOrder[] => {
+  if (playerId < 0) return [];
+  const pid = playerId as PlayerId;
+  return getOrderableShipsForPlayer(state, pid)
+    .filter(isOrderableShip)
+    .map((ship) => {
+      const burn = planning.burns.get(ship.id) ?? null;
+      const overload = planning.overloads.get(ship.id) ?? null;
+      const weakGravityChoices = planning.weakGravityChoices.get(ship.id);
+
+      const order: AstrogationOrder = {
+        shipId: ship.id,
+        burn,
+        overload,
+      };
+
+      if (planning.landingShips.has(ship.id)) {
+        order.land = true;
+      }
+
+      if (weakGravityChoices && Object.keys(weakGravityChoices).length > 0) {
+        order.weakGravityChoices = weakGravityChoices;
+      }
+
+      return order;
+    });
+};
+
+export type BurnChangePlan =
+  | { kind: 'noop' }
+  | { kind: 'error'; message: string; level: 'info' | 'error' }
+  | {
+      kind: 'update';
+      shipId: string;
+      nextBurn: number | null;
+      clearOverload: boolean;
+    };
+
+export const deriveBurnChangePlan = (
+  state: GameState | null,
+  selectedShipId: string | null,
+  direction: number,
+  currentBurn: number | null,
+): BurnChangePlan => {
+  if (!state) {
+    return { kind: 'noop' };
+  }
+
+  if (!selectedShipId) {
+    return {
+      kind: 'error',
+      message: 'Select a ship first',
+      level: 'info',
+    };
+  }
+
+  const ship = state.ships.find((candidate) => candidate.id === selectedShipId);
+
+  if (!ship || ship.lifecycle === 'destroyed') {
+    return { kind: 'noop' };
+  }
+
+  if (ship.damage.disabledTurns > 0) {
+    return {
+      kind: 'error',
+      message: `Ship disabled for ${ship.damage.disabledTurns} more turn(s)`,
+      level: 'error',
+    };
+  }
+
+  if (ship.fuel <= 0) {
+    return {
+      kind: 'error',
+      message: 'No fuel remaining',
+      level: 'error',
+    };
+  }
+
+  return {
+    kind: 'update',
+    shipId: selectedShipId,
+    nextBurn: currentBurn === direction ? null : direction,
+    clearOverload: currentBurn !== direction,
+  };
+};
+
+export interface FleetSteerOrder {
+  shipId: string;
+  burn: number | null;
+}
+
+const CANDIDATE_BURNS: (number | null)[] = [null, 0, 1, 2, 3, 4, 5];
+
+export const chooseSteerBurn = (
+  ship: Ship,
+  targetHex: HexCoord,
+  map: SolarSystemMap,
+  destroyedBases: HexKey[],
+): number | null | undefined => {
+  let best: { burn: number | null; distance: number } | undefined;
+
+  for (const burn of CANDIDATE_BURNS) {
+    const course = computeCourse(ship, burn, map, { destroyedBases });
+
+    if (course.outcome === 'crash') {
+      continue;
+    }
+
+    const distance = hexDistance(course.destination, targetHex);
+
+    if (!best || distance < best.distance) {
+      best = { burn, distance };
+    }
+  }
+
+  return best?.burn;
+};
+
+export const planFleetSteer = (
+  ships: Ship[],
+  targetHex: HexCoord,
+  map: SolarSystemMap,
+  destroyedBases: HexKey[],
+): FleetSteerOrder[] => {
+  const orders: FleetSteerOrder[] = [];
+
+  for (const ship of ships) {
+    const burn = chooseSteerBurn(ship, targetHex, map, destroyedBases);
+
+    if (burn === undefined) {
+      continue;
+    }
+
+    orders.push({ shipId: ship.id, burn });
+  }
+
+  return orders;
+};
 export interface AstrogationActionDeps {
   getGameState: () => GameState | null;
   getClientState: () => string;
@@ -137,17 +281,6 @@ export const clearSelectedBurn = (deps: AstrogationActionDeps) => {
   if (!shipId) return;
   deps.planningState.clearShipPlanning(shipId);
   playCancel();
-};
-
-export const undoSelectedShipBurn = (deps: AstrogationActionDeps) => {
-  if (!deps.getGameState() || deps.getClientState() !== 'playing_astrogation')
-    return;
-  const shipId = deps.planningState.selectedShipId;
-
-  if (shipId) {
-    deps.planningState.clearShipPlanning(shipId);
-    playCancel();
-  }
 };
 
 // Steer every ship in the fleet group toward the clicked hex: pick each

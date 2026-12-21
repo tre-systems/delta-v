@@ -72,33 +72,3 @@ export const createMockStorage = (): MockStorage => {
 
   return storage as unknown as MockStorage;
 };
-
-export interface MockDurableObjectState {
-  storage: MockStorage;
-  acceptWebSocket: (ws: object, wsTags: string[]) => void;
-  getTags: (ws: object) => string[];
-  getWebSockets: (tag?: string) => object[];
-}
-
-// Minimal DurableObjectState mock. Tracks accepted sockets + tags so
-// tests can assert the hibernation-aware socket registry without
-// standing up workerd.
-export const createMockDurableObjectState = (): MockDurableObjectState => {
-  const storage = createMockStorage();
-  const sockets: object[] = [];
-  const tags = new WeakMap<object, string[]>();
-  return {
-    storage,
-    acceptWebSocket(ws: object, wsTags: string[]) {
-      sockets.push(ws);
-      tags.set(ws, wsTags);
-    },
-    getTags(ws: object) {
-      return tags.get(ws) ?? [];
-    },
-    getWebSockets(tag?: string) {
-      if (!tag) return sockets;
-      return sockets.filter((ws) => (tags.get(ws) ?? []).includes(tag));
-    },
-  };
-};

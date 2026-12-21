@@ -19,7 +19,7 @@ export type BaseCarrierType = 'transport' | 'packet';
 export type ShipType = WarshipType | CivilianType | 'packet' | 'orbitalBase';
 
 // Runtime set of warship types, for guards that can't narrow via the type system alone.
-export const WARSHIP_TYPES: ReadonlySet<ShipType> = new Set<WarshipType>([
+const WARSHIP_TYPES: ReadonlySet<ShipType> = new Set<WarshipType>([
   'corvette',
   'corsair',
   'frigate',
@@ -27,22 +27,14 @@ export const WARSHIP_TYPES: ReadonlySet<ShipType> = new Set<WarshipType>([
   'torch',
 ]);
 
-// Runtime set of civilian ship types.
-export const CIVILIAN_TYPES: ReadonlySet<ShipType> = new Set<CivilianType>([
-  'transport',
-  'tanker',
-  'liner',
-]);
-
 // Ship types that can carry and emplace orbital bases.
-export const BASE_CARRIER_TYPES: ReadonlySet<ShipType> =
-  new Set<BaseCarrierType>(['transport', 'packet']);
+const BASE_CARRIER_TYPES: ReadonlySet<ShipType> = new Set<BaseCarrierType>([
+  'transport',
+  'packet',
+]);
 
 export const isWarshipType = (type: ShipType): type is WarshipType =>
   WARSHIP_TYPES.has(type);
-
-export const isCivilianType = (type: ShipType): type is CivilianType =>
-  CIVILIAN_TYPES.has(type);
 
 export const isBaseCarrierType = (type: ShipType): type is BaseCarrierType =>
   BASE_CARRIER_TYPES.has(type);

@@ -1,17 +1,10 @@
 import { describe, expect, it, vi } from 'vitest';
 
-import { aiAstrogation, aiCombat, aiOrdnance } from '../../shared/ai';
-import { processOrdnance, skipOrdnance } from '../../shared/engine/astrogation';
-import { processCombat } from '../../shared/engine/combat';
-import type {
-  EngineEvent,
-  EventEnvelope,
-} from '../../shared/engine/engine-events';
+import type { EngineEvent } from '../../shared/engine/engine-events';
 import {
   createGameOrThrow,
   processAstrogation,
 } from '../../shared/engine/game-engine';
-import { processLogistics } from '../../shared/engine/logistics';
 import { asGameId, asShipId } from '../../shared/ids';
 import {
   buildSolarSystemMap,
@@ -29,14 +22,11 @@ import {
   getProjectedCurrentState,
   getProjectedCurrentStateRaw,
   getProjectedReplayTimeline,
-  getProjectionParityDiffFromStorage,
-  hasProjectionParity,
   projectReplayTimeline,
   saveCheckpoint,
   saveMatchCreatedAt,
 } from './archive';
 import { createMockStorage as sharedCreateMockStorage } from './test-support';
-import { resolveTurnTimeoutOutcome } from './turns';
 
 const createMockStorage = (): DurableObjectStorage => {
   const data = new Map<string, unknown>();
@@ -67,33 +57,6 @@ const MockStorage = function MockStorage() {
 const map = buildSolarSystemMap();
 
 describe('match-scoped event stream', () => {
-  it('migrates legacy unchunked event streams on read', async () => {
-    const storage = createMockStorage();
-    const legacyStream: EventEnvelope[] = [
-      {
-        gameId: asGameId('LEGACY-m1'),
-        seq: 1,
-        ts: 1_700_000_000_000,
-        actor: null,
-        event: {
-          type: 'gameCreated',
-          scenario: 'biplanetary',
-          turn: 1,
-          phase: 'astrogation',
-          matchSeed: 0,
-        },
-      },
-    ];
-
-    await storage.put('events:LEGACY-m1', legacyStream);
-
-    expect(await getEventStream(storage, asGameId('LEGACY-m1'))).toEqual(
-      legacyStream,
-    );
-    expect(await storage.get('eventChunkCount:LEGACY-m1')).toBe(1);
-    expect(await storage.get('eventSeq:LEGACY-m1')).toBe(1);
-  });
-
   it('appends enveloped events with sequential seq numbers', async () => {
     const storage = createMockStorage();
 
@@ -314,39 +277,6 @@ describe('match-scoped event stream', () => {
     expect(tail).toHaveLength(6);
     expect(tail[0].seq).toBe(65);
     expect(tail.at(-1)?.seq).toBe(70);
-  });
-
-  it('lazily migrates legacy array-backed streams before appending', async () => {
-    const storage = new MockStorage() as unknown as DurableObjectStorage;
-
-    await storage.put<EventEnvelope[]>('events:LEGACY-m1', [
-      {
-        gameId: asGameId('LEGACY-m1'),
-        seq: 1,
-        ts: 1000,
-        actor: null,
-        event: {
-          type: 'gameCreated',
-          scenario: 'duel',
-          turn: 1,
-          phase: 'astrogation',
-          matchSeed: 0,
-        },
-      },
-    ]);
-
-    await appendEnvelopedEvents(storage, asGameId('LEGACY-m1'), 0, {
-      type: 'shipLanded',
-      shipId: asShipId('legacy-ship'),
-      landedAt: 'Mars',
-    });
-
-    const stream = await getEventStream(storage, asGameId('LEGACY-m1'));
-
-    expect(stream).toHaveLength(2);
-    expect(stream[0].seq).toBe(1);
-    expect(stream[1].seq).toBe(2);
-    expect(await getEventStreamLength(storage, asGameId('LEGACY-m1'))).toBe(2);
   });
 
   it('envelope structure matches EventEnvelope interface', async () => {
@@ -863,150 +793,6 @@ describe('replay projection', () => {
 
     expect(projectedState?.turnNumber).toBe(4);
     expect(projectedTimeline?.entries.at(-1)?.turn).toBe(4);
-  });
-
-  it('reports parity when live state matches persisted checkpoint state', async () => {
-    const storage = new MockStorage() as unknown as DurableObjectStorage;
-    const liveState = createGameOrThrow(
-      SCENARIOS.biplanetary,
-      map,
-      asGameId('PARITY2-m1'),
-      findBaseHex,
-    );
-    liveState.turnNumber = 2;
-    liveState.phase = 'ordnance';
-
-    await saveCheckpoint(storage, asGameId('PARITY2-m1'), liveState, 4);
-
-    expect(
-      await hasProjectionParity(storage, asGameId('PARITY2-m1'), liveState),
-    ).toBe(true);
-  });
-
-  it('ignores transient connection state in parity checks', async () => {
-    const storage = new MockStorage() as unknown as DurableObjectStorage;
-    const projectedState = createGameOrThrow(
-      SCENARIOS.biplanetary,
-      map,
-      asGameId('PARITY-CONN-m1'),
-      findBaseHex,
-    );
-    const liveState = structuredClone(projectedState);
-    liveState.players[0].connected = true;
-    liveState.players[1].connected = true;
-
-    await saveCheckpoint(
-      storage,
-      asGameId('PARITY-CONN-m1'),
-      projectedState,
-      1,
-    );
-
-    expect(
-      await hasProjectionParity(storage, asGameId('PARITY-CONN-m1'), liveState),
-    ).toBe(true);
-  });
-
-  it('maintains projection parity through a complete duel flow', async () => {
-    const storage = new MockStorage() as unknown as DurableObjectStorage;
-    let liveState = createGameOrThrow(
-      SCENARIOS.duel,
-      map,
-      asGameId('PARITY4-m1'),
-      findBaseHex,
-    );
-
-    await appendEnvelopedEvents(storage, asGameId('PARITY4-m1'), null, {
-      type: 'gameCreated',
-      scenario: liveState.scenario,
-      turn: liveState.turnNumber,
-      phase: liveState.phase,
-      matchSeed: 0,
-    });
-
-    for (let step = 0; step < 30 && liveState.phase !== 'gameOver'; step++) {
-      const actor = liveState.activePlayer;
-      const outcome =
-        liveState.phase === 'astrogation'
-          ? processAstrogation(
-              liveState,
-              actor,
-              aiAstrogation(liveState, actor, map, 'normal', () => 0.5),
-              map,
-              () => 0.5,
-            )
-          : liveState.phase === 'ordnance'
-            ? (() => {
-                const launches = aiOrdnance(
-                  liveState,
-                  actor,
-                  map,
-                  'normal',
-                  () => 0.5,
-                );
-
-                return launches.length > 0
-                  ? processOrdnance(liveState, actor, launches, map, () => 0.5)
-                  : skipOrdnance(liveState, actor, map, () => 0.5);
-              })()
-            : liveState.phase === 'combat'
-              ? (() => {
-                  const attacks = aiCombat(liveState, actor, map, 'normal');
-
-                  return attacks.length > 0
-                    ? processCombat(liveState, actor, attacks, map, () => 0.5)
-                    : resolveTurnTimeoutOutcome(liveState, map, () => 0.5);
-                })()
-              : liveState.phase === 'logistics'
-                ? processLogistics(liveState, actor, [], map)
-                : resolveTurnTimeoutOutcome(liveState, map, () => 0.5);
-
-      expect(outcome).not.toBeNull();
-      expect(outcome && 'error' in outcome).toBe(false);
-
-      if (!outcome || 'error' in outcome) {
-        return;
-      }
-
-      const events =
-        'engineEvents' in outcome ? outcome.engineEvents : outcome.events;
-
-      await appendEnvelopedEvents(storage, liveState.gameId, actor, ...events);
-      liveState = outcome.state;
-
-      await getProjectedCurrentStateRaw(storage, liveState.gameId);
-      const diffs = await getProjectionParityDiffFromStorage(
-        storage,
-        liveState.gameId,
-        liveState,
-      );
-
-      expect(diffs).toEqual([]);
-    }
-  });
-
-  it('detects parity mismatch when live state diverges from projection', async () => {
-    const storage = new MockStorage() as unknown as DurableObjectStorage;
-    const projectedState = createGameOrThrow(
-      SCENARIOS.biplanetary,
-      map,
-      asGameId('PARITY3-m1'),
-      findBaseHex,
-    );
-    const liveState = structuredClone(projectedState);
-    liveState.turnNumber = projectedState.turnNumber + 1;
-
-    await appendEnvelopedEvents(storage, asGameId('PARITY3-m1'), null, {
-      type: 'gameCreated',
-      scenario: projectedState.scenario,
-      turn: projectedState.turnNumber,
-      phase: projectedState.phase,
-      matchSeed: 0,
-    });
-
-    expect(
-      await hasProjectionParity(storage, asGameId('PARITY3-m1'), liveState),
-    ).toBe(false);
   });
 });
 

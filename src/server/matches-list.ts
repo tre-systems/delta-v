@@ -292,11 +292,7 @@ export const handleMatchesList = async (
   if (isMatchesQueryError(filters)) {
     return Response.json(filters.body, { status: filters.status });
   }
-  const { limit, before, scenario, status, winner } = filters;
-  if (status === 'archived' && url.searchParams.size === 1) {
-    // `/api/matches` already defaults to archived history. Accept the
-    // explicit alias so callers can be symmetric with `status=live`.
-  }
+  const { limit, before, scenario, winner } = filters;
 
   // Fetch `limit + 1` rows so we can tell whether there's another page
   // without a separate COUNT query.
@@ -380,4 +376,47 @@ export const handleMatchesList = async (
       },
     },
   );
+};
+
+export interface LiveMatchEntry {
+  code: string;
+  scenario: string;
+  startedAt: number;
+  publicVisible?: boolean;
+}
+
+export interface LiveMatchListingResponse {
+  matches: LiveMatchEntry[];
+}
+
+export const handleLiveMatchesList = async (
+  env: Pick<Env, 'MATCHMAKER'>,
+  opts?: { includeHidden?: boolean },
+): Promise<Response> => {
+  if (!env.MATCHMAKER) {
+    return Response.json({ matches: [] } satisfies LiveMatchListingResponse, {
+      headers: { 'Cache-Control': 'no-store' },
+    });
+  }
+
+  try {
+    const stub = env.MATCHMAKER.get(env.MATCHMAKER.idFromName('global'));
+    const res = await stub.fetch(
+      new Request(
+        `https://matchmaker.internal/live/list${opts?.includeHidden ? '?includeHidden=1' : ''}`,
+        { method: 'GET' },
+      ),
+    );
+    if (!res.ok) {
+      return Response.json({ matches: [] } satisfies LiveMatchListingResponse, {
+        headers: { 'Cache-Control': 'no-store' },
+      });
+    }
+    const body = (await res.json()) as LiveMatchListingResponse;
+    return Response.json(body, { headers: { 'Cache-Control': 'no-store' } });
+  } catch {
+    return Response.json({ matches: [] } satisfies LiveMatchListingResponse, {
+      headers: { 'Cache-Control': 'no-store' },
+    });
+  }
 };

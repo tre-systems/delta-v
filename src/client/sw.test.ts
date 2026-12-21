@@ -93,17 +93,12 @@ describe('service worker fetch handling', () => {
     expect(joinEvent.respondWith).not.toHaveBeenCalled();
   });
 
-  it('never intercepts OAuth or cross-origin requests', () => {
+  it('never intercepts cross-origin requests', () => {
     const { fetchHandler } = loadFetchHandler();
-    const oauth = createFetchEvent(
-      'https://delta-v.test/oauth/authorize?request=secret',
-    );
     const crossOrigin = createFetchEvent('https://example.com/script.js');
 
-    fetchHandler(oauth);
     fetchHandler(crossOrigin);
 
-    expect(oauth.respondWith).not.toHaveBeenCalled();
     expect(crossOrigin.respondWith).not.toHaveBeenCalled();
   });
 

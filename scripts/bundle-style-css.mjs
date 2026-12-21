@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
-import { copyFileSync, cpSync, readFileSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { cpSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { basename, join } from 'node:path';
 
 /** Matches `@import url('/path?query');` from static/style.css */
 const STYLE_IMPORT_RE =
@@ -15,14 +15,12 @@ export function bundleStyleCss(rootDir) {
   const src = readFileSync(entryPath, 'utf8');
   let out = '';
   let lastIndex = 0;
-  let match;
-  const re = new RegExp(STYLE_IMPORT_RE.source, 'g');
-  while ((match = re.exec(src)) !== null) {
+  for (const match of src.matchAll(new RegExp(STYLE_IMPORT_RE.source, 'g'))) {
     out += src.slice(lastIndex, match.index);
     const urlPath = match[2];
     const filePath = join(rootDir, urlPath.slice(1));
     out += `${readFileSync(filePath, 'utf8')}\n`;
-    lastIndex = re.lastIndex;
+    lastIndex = match.index + match[0].length;
   }
   out += src.slice(lastIndex);
   return `${out.trim()}\n`;
@@ -38,16 +36,23 @@ export function bundleStyleCss(rootDir) {
  */
 export function postprocessDistStatic() {
   const clientJs = readFileSync('dist/client.js');
+  const matchesJs = readFileSync('dist/matches.js');
+  const leaderboardJs = readFileSync('dist/leaderboard.js');
   const swTemplate = readFileSync('dist/sw.js', 'utf8');
-  const bundledCss = bundleStyleCss('dist');
+  const bundledCss = bundleStyleCss('static');
+  const pagesCss = readFileSync('dist/pages.css', 'utf8');
   const hash = createHash('sha256')
     .update(clientJs)
+    .update(matchesJs)
+    .update(leaderboardJs)
     .update(swTemplate)
     .update(bundledCss)
+    .update(pagesCss)
     .digest('hex')
     .slice(0, 8);
 
-  const injectBuildHash = (content) => content.replaceAll('__BUILD_HASH__', hash);
+  const injectBuildHash = (content) =>
+    content.replaceAll('__BUILD_HASH__', hash);
 
   writeFileSync('dist/sw.js', injectBuildHash(swTemplate));
   writeFileSync('dist/style.css', injectBuildHash(bundledCss));
@@ -59,6 +64,21 @@ export function postprocessDistStatic() {
       .replace('/style.css', `/style.css?v=${hash}`)
       .replace('/client.js', `/client.js?v=${hash}`),
   );
+
+  for (const [file, scriptPath] of [
+    ['dist/agents.html', null],
+    ['dist/leaderboard.html', '/leaderboard.js'],
+    ['dist/matches.html', '/matches.js'],
+  ]) {
+    let html = readFileSync(file, 'utf8').replace(
+      '/pages.css',
+      `/pages.css?v=${hash}`,
+    );
+    if (scriptPath) {
+      html = html.replace(scriptPath, `${scriptPath}?v=${hash}`);
+    }
+    writeFileSync(file, html);
+  }
 
   const pkg = JSON.parse(readFileSync('package.json', 'utf8'));
   writeFileSync(
@@ -73,13 +93,22 @@ export function postprocessDistStatic() {
     )}\n`,
   );
 
-  copyFileSync('dist/.well-known/agent.json', 'dist/agent-manifest.json');
-
   return hash;
 }
 
-/** Copy `static/` into `dist/` and run bundle + hash injection. */
+/** Copy `static/` into `dist/` (excluding unbundled `styles/` & dotfiles) and run bundle + hash injection. */
 export function copyStaticToDist() {
-  cpSync('static', 'dist', { recursive: true });
+  rmSync('dist/styles', { recursive: true, force: true });
+  cpSync('static', 'dist', {
+    recursive: true,
+    filter: (src) => {
+      const name = basename(src);
+      if (name === '.DS_Store') return false;
+      if (src === 'static/styles' || src.startsWith('static/styles/')) {
+        return false;
+      }
+      return true;
+    },
+  });
   return postprocessDistStatic();
 }

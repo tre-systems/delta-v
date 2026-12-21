@@ -24,9 +24,7 @@ export interface KeyboardShortcutContext {
   selectedShipOverloadDirection: number | null;
   selectedShipWeakGravityChoices: Record<string, boolean> | null;
   combatTargetId: string | null;
-  queuedAttackCount: number;
   torpedoAccelActive: boolean;
-  torpedoAimingActive: boolean;
   torpedoAccelDirection: number | null;
   torpedoAccelSteps: 1 | 2 | null;
   allShipsAcknowledged: boolean;
@@ -43,13 +41,10 @@ export type KeyboardAction =
   | { kind: 'none'; preventDefault: false }
   | { kind: 'cycleShip'; preventDefault: true; direction: -1 | 1 }
   | { kind: 'clearCombatSelection'; preventDefault: false }
-  | { kind: 'undoQueuedAttack'; preventDefault: false }
   | { kind: 'clearTorpedoAcceleration'; preventDefault: false }
   | { kind: 'deselectShip'; preventDefault: false }
   | { kind: 'confirmOrders'; preventDefault: true }
   | { kind: 'skipOrdnance'; preventDefault: true }
-  | { kind: 'queueAttack'; preventDefault: true }
-  | { kind: 'fireAllAttacks'; preventDefault: true }
   | { kind: 'confirmSingleAttack'; preventDefault: true }
   | { kind: 'endCombat'; preventDefault: true }
   | { kind: 'skipCombat'; preventDefault: true }
@@ -96,22 +91,6 @@ export type KeyboardAction =
 
 const createNoopAction = (): KeyboardAction => {
   return { kind: 'none', preventDefault: false };
-};
-
-const cycleTorpedoAcceleration = (
-  currentDirection: number | null,
-  currentSteps: 1 | 2 | null,
-  clickedDirection: number,
-): { direction: number | null; steps: 1 | 2 | null } => {
-  if (currentDirection !== clickedDirection) {
-    return { direction: clickedDirection, steps: 1 };
-  }
-
-  if (currentSteps === 1) {
-    return { direction: clickedDirection, steps: 2 };
-  }
-
-  return { direction: null, steps: null };
 };
 
 const OVERLOAD_DIRECTION_KEYS = ['!', '@', '#', '$', '%', '^'] as const;
@@ -163,11 +142,7 @@ export const deriveKeyboardAction = (
       return { kind: 'clearCombatSelection', preventDefault: false };
     }
 
-    if (context.queuedAttackCount > 0) {
-      return { kind: 'undoQueuedAttack', preventDefault: false };
-    }
-
-    if (context.torpedoAccelActive || context.torpedoAimingActive) {
+    if (context.torpedoAccelActive) {
       return { kind: 'clearTorpedoAcceleration', preventDefault: false };
     }
     return { kind: 'deselectShip', preventDefault: false };
@@ -184,13 +159,6 @@ export const deriveKeyboardAction = (
     }
 
     if (context.state === 'playing_ordnance') {
-      if (context.torpedoAimingActive) {
-        return {
-          kind: 'launchOrdnance',
-          preventDefault: false,
-          ordnanceType: 'torpedo' as const,
-        };
-      }
       return { kind: 'confirmOrdnance', preventDefault: true };
     }
 
@@ -285,25 +253,6 @@ export const deriveKeyboardAction = (
   if (
     input.key >= '1' &&
     input.key <= '6' &&
-    context.state === 'playing_ordnance' &&
-    context.torpedoAimingActive
-  ) {
-    const next = cycleTorpedoAcceleration(
-      context.torpedoAccelDirection,
-      context.torpedoAccelSteps,
-      Number.parseInt(input.key, 10) - 1,
-    );
-    return {
-      kind: 'setTorpedoAccel',
-      preventDefault: false,
-      direction: next.direction,
-      steps: next.steps,
-    };
-  }
-
-  if (
-    input.key >= '1' &&
-    input.key <= '6' &&
     context.state === 'playing_astrogation'
   ) {
     return {
@@ -315,14 +264,6 @@ export const deriveKeyboardAction = (
 
   if (input.key === '0' && context.state === 'playing_astrogation') {
     return { kind: 'clearSelectedBurn', preventDefault: false };
-  }
-
-  if (
-    input.key === '0' &&
-    context.state === 'playing_ordnance' &&
-    context.torpedoAimingActive
-  ) {
-    return { kind: 'clearTorpedoAcceleration', preventDefault: false };
   }
 
   if (lowerKey === 's' && context.state === 'playing_astrogation') {

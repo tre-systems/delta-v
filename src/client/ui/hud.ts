@@ -34,9 +34,7 @@ export interface HUDView {
   selectFleet: { visible: boolean; active: boolean };
   emplaceBase: UIButtonView;
   nextOrdnance: UILabelButtonView;
-  confirmOrdnance: UILabelButtonView;
   queuedOrdnanceType: string | null;
-  skipCombatVisible: boolean;
   skipLogisticsVisible: boolean;
   confirmTransfersVisible: boolean;
   showTransferPanel: boolean;
@@ -195,8 +193,6 @@ const collectOrdnanceSummary = (
 const getOrdnanceStatusText = (input: HUDInput, isMobile: boolean): string => {
   const {
     launchTorpedoState,
-    torpedoAimingActive,
-    torpedoAccelSteps,
     allOrdnanceShipsAcknowledged,
     queuedLaunchCount,
   } = input;
@@ -213,24 +209,6 @@ const getOrdnanceStatusText = (input: HUDInput, isMobile: boolean): string => {
 
   if (!hasSelection) {
     return 'Select a ship to review ordnance options';
-  }
-
-  if (torpedoAimingActive) {
-    if (torpedoAccelSteps === 2) {
-      return isMobile
-        ? 'Torpedo \u00d72 selected \u00b7 Tap TORPEDO to queue, or tap the same hex to clear'
-        : 'Torpedo \u00d72 selected \u00b7 Tap TORPEDO or press Enter to queue, or click the same hex to clear';
-    }
-
-    if (torpedoAccelSteps === 1) {
-      return isMobile
-        ? 'Torpedo \u00d71 selected \u00b7 Tap the same hex for \u00d72, or tap TORPEDO to queue'
-        : 'Torpedo \u00d71 selected \u00b7 Click the same hex for \u00d72, or tap TORPEDO / press Enter to queue';
-    }
-
-    return isMobile
-      ? 'Torpedo aiming \u00b7 Tap adjacent hex for boost, or tap TORPEDO again for straight'
-      : 'Torpedo aiming \u00b7 Click adjacent hex for boost, or tap TORPEDO / press Enter for straight';
   }
 
   const summary = collectOrdnanceSummary(input);
@@ -287,12 +265,10 @@ export interface HUDInput {
   launchMineState: HUDActionState;
   launchTorpedoState: HUDActionState;
   launchNukeState: HUDActionState;
-  torpedoAimingActive: boolean;
   torpedoAccelSteps: 1 | 2 | null;
   allOrdnanceShipsAcknowledged: boolean;
   queuedOrdnanceType: string | null;
   queuedLaunchCount: number;
-  queuedCombatAttackCount: number;
   astrogationCtx: AstrogationContext;
   speed: number;
   fuelToStop: number;
@@ -331,7 +307,6 @@ export const buildHUDView = (input: HUDInput): HUDView => {
     launchMineState,
     launchTorpedoState,
     launchNukeState,
-    queuedCombatAttackCount,
     astrogationCtx,
     speed,
     fuelToStop,
@@ -386,24 +361,17 @@ export const buildHUDView = (input: HUDInput): HUDView => {
           ? getOrdnanceStatusText(input, isMobile)
           : phase === 'combat'
             ? (() => {
-                const q = queuedCombatAttackCount;
-                const queueSuffix =
-                  q > 0
-                    ? isMobile
-                      ? ` \u00b7 ${q} queued`
-                      : ` \u00b7 ${q} attack${q === 1 ? '' : 's'} queued`
-                    : '';
                 const hintPrefix = combatHudHint ? `${combatHudHint} · ` : '';
                 if (combatAttackImpossible) {
                   return `${hintPrefix}Choose another target · FINISH COMBAT`;
                 }
                 return isMobile
                   ? astrogationCtx.hasSelection
-                    ? `${hintPrefix}Choose target \u00b7 ATTACK fires \u00b7 FINISH COMBAT${queueSuffix}`
-                    : `${hintPrefix}Select ship or target enemy${queueSuffix}`
+                    ? `${hintPrefix}Choose target \u00b7 ATTACK fires \u00b7 FINISH COMBAT`
+                    : `${hintPrefix}Select ship or target enemy`
                   : astrogationCtx.hasSelection
-                    ? `${hintPrefix}Choose target \u00b7 ATTACK/Enter fires \u00b7 FINISH COMBAT${queueSuffix}`
-                    : `${hintPrefix}Select ship or target enemy${queueSuffix}`;
+                    ? `${hintPrefix}Choose target \u00b7 ATTACK/Enter fires \u00b7 FINISH COMBAT`
+                    : `${hintPrefix}Select ship or target enemy`;
               })()
             : phase === 'logistics'
               ? isMobile
@@ -515,16 +483,9 @@ export const buildHUDView = (input: HUDInput): HUDView => {
           className: 'btn btn-secondary',
         }
       : createHiddenLabelButton(),
-    // CONFIRM PHASE used to sit next to SKIP, but every launch and every
-    // skip already auto-advances + auto-confirms when the last ship is
-    // done (see `queueOrdnanceLaunch` / `skipOrdnanceShip` in
-    // ordnance-actions.ts). The extra button was always either disabled
-    // or redundant with whatever click just happened.
-    confirmOrdnance: createHiddenLabelButton(),
     queuedOrdnanceType: showOrdnance
       ? (input.queuedOrdnanceType ?? null)
       : null,
-    skipCombatVisible: false,
     skipLogisticsVisible: isMyTurn && phase === 'logistics',
     confirmTransfersVisible: isMyTurn && phase === 'logistics',
     showTransferPanel: isMyTurn && phase === 'logistics',

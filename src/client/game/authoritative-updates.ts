@@ -82,7 +82,6 @@ export interface AuthoritativeUpdateDeps {
   onCombatSingleResultComplete: () => void;
   onStateUpdateComplete: () => void;
   logText: (text: string) => void;
-  deserializeState: (raw: GameState) => GameState;
 }
 
 const deriveImmediateGameOver = (
@@ -170,9 +169,8 @@ export const applyAuthoritativeUpdate = (
 ): void => {
   switch (update.kind) {
     case 'movementResult': {
-      const state = deps.deserializeState(update.state);
       deps.presentMovementResult(
-        state,
+        update.state,
         update.movements,
         update.ordnanceMovements,
         update.events,
@@ -182,13 +180,12 @@ export const applyAuthoritativeUpdate = (
       return;
     }
     case 'combatResult': {
-      const state = deps.deserializeState(update.state);
       const previousState =
         update.previousState ?? must(deps.getCurrentGameState());
 
       deps.presentCombatResults(
         previousState,
-        state,
+        update.state,
         update.results,
         update.resetCombat,
       );
@@ -204,23 +201,25 @@ export const applyAuthoritativeUpdate = (
       return;
     }
     case 'combatSingleResult': {
-      const state = deps.deserializeState(update.state);
       const previousState =
         update.previousState ?? must(deps.getCurrentGameState());
 
-      deps.presentCombatResults(previousState, state, [update.result], false);
+      deps.presentCombatResults(
+        previousState,
+        update.state,
+        [update.result],
+        false,
+      );
       showImmediateGameOverOrContinue(deps, update.kind, update.gameOver);
       return;
     }
     case 'stateUpdate': {
-      const state = deps.deserializeState(update.state);
-
       if (update.transferEvents?.length) {
-        logTransferEvents(deps, update.transferEvents, state);
+        logTransferEvents(deps, update.transferEvents, update.state);
         playTransfer();
       }
 
-      deps.applyGameState(state);
+      deps.applyGameState(update.state);
 
       if (update.gameOver) {
         showGameOver(deps, update.gameOver);

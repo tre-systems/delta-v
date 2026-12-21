@@ -31,13 +31,12 @@ import {
   authorizeAgentCredential,
   deleteAgentCredential,
   extractBearerToken,
-  isAgentTokenSecretSet,
   issueAgentToken,
   isValidAgentPlayerKey,
+  MissingAgentTokenSecretError,
   resolveAgentTokenSecret,
   verifyAgentToken,
 } from './';
-import { MissingAgentTokenSecretError } from './secret';
 
 const missingSecretResponse = (): Response =>
   jsonError(
@@ -84,12 +83,14 @@ export const handleAgentTokenIssue = async (
       headers: { Allow: 'POST' },
     });
   }
-  // Fail closed when the HMAC secret is missing in production. The dev
-  // fallback inside resolveAgentTokenSecret only kicks in under DEV_MODE,
-  // so a mis-deployed Worker returns 500 instead of signing with a
-  // placeholder readable from the repo.
-  if (!isAgentTokenSecretSet(env) && env.DEV_MODE !== '1') {
-    return missingSecretResponse();
+  let secret: string;
+  try {
+    secret = resolveAgentTokenSecret(env);
+  } catch (error) {
+    if (error instanceof MissingAgentTokenSecretError) {
+      return missingSecretResponse();
+    }
+    throw error;
   }
   const parsed = await readBoundedJson<IssueBody>(
     request,
@@ -130,16 +131,6 @@ export const handleAgentTokenIssue = async (
       `username_${checkedUsername.error}`,
       `Invalid username: ${checkedUsername.error}.`,
     );
-  }
-
-  let secret: string;
-  try {
-    secret = resolveAgentTokenSecret(env);
-  } catch (error) {
-    if (error instanceof MissingAgentTokenSecretError) {
-      return missingSecretResponse();
-    }
-    throw error;
   }
 
   const bearer = extractBearerToken(request.headers.get('Authorization'));

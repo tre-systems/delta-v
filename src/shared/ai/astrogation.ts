@@ -28,7 +28,6 @@ import {
   estimateMovementCostToHex,
   estimateRemainingCheckpointTourCost,
   estimateTurnsToTargetLanding,
-  findDirectionToward,
   findNearestRefuelBase,
   getHomeDefenseThreat,
   getInterceptContinuationPreference,
@@ -36,8 +35,9 @@ import {
   planShortHorizonMovementToHex,
   projectShipAfterCourse,
   scoreObjectiveHomeDefenseCourse,
+  selectCorrectiveInterceptBurn,
 } from './common';
-import { resolveAIConfig } from './config';
+import { type AIDifficulty, resolveAIConfig } from './config';
 import {
   buildAIDoctrineContext,
   type PassengerDoctrineContext,
@@ -57,7 +57,6 @@ import {
   type PlanIntent,
   planEvaluation,
 } from './plans';
-import { chooseReachableRefuelTargetPlan } from './plans/navigation';
 import {
   choosePassengerCarrierEscortTargetPlan,
   choosePassengerCarrierInterceptPlan,
@@ -67,8 +66,8 @@ import {
   choosePassengerPostCarrierLossTargetPlan,
   choosePostCarrierLossPursuitPlan,
 } from './plans/passenger';
+import { chooseReachableRefuelTargetPlan } from './plans/tactical';
 import { scoreCourse } from './scoring';
-import type { AIDifficulty } from './types';
 
 // Difficulty-aware constant RNG used exclusively inside the passenger-escort
 // lookahead. Lookahead simulates one to two turns of ordnance/combat to
@@ -79,10 +78,7 @@ import type { AIDifficulty } from './types';
 //   - normal: 0.42 — still cautious, but willing to project modestly favorable lines
 //   - hard: 0.7 — assume dice are favorable enough to commit to better openings
 //
-// The triple below was picked by the `scripts/ai-bias-sweep.ts` harness;
-// see docs/SIMULATION_TESTING.md for the measurement protocol. Expose as
-// `let` so the sweep script can mutate in-process without a rebuild.
-export let LOOKAHEAD_BIAS_BY_DIFFICULTY: Record<AIDifficulty, number> = {
+const LOOKAHEAD_BIAS_BY_DIFFICULTY: Readonly<Record<AIDifficulty, number>> = {
   easy: 0.4,
   normal: 0.42,
   hard: 0.7,
@@ -255,13 +251,6 @@ const buildSpecialAstrogationPlanDecision = (
   },
   rejected: [],
 });
-
-// Test/sweep-only override. Production callers never touch this.
-export const __setLookaheadBiasForSweep = (
-  next: Record<AIDifficulty, number>,
-): void => {
-  LOOKAHEAD_BIAS_BY_DIFFICULTY = next;
-};
 
 const createLookaheadRng = (difficulty: AIDifficulty): (() => number) => {
   const bias = LOOKAHEAD_BIAS_BY_DIFFICULTY[difficulty];
@@ -934,7 +923,7 @@ const getPassengerEmergencyEscortOrders = (
     }
 
     if (
-      simulated.outcome?.winner === 1 ||
+      (simulated.outcome !== null && simulated.outcome.winner !== playerId) ||
       simulatedCarrier.lifecycle === 'destroyed'
     ) {
       return -10_000;
@@ -2186,66 +2175,17 @@ export const aiAstrogation = (
           nearestCombatEnemy.position,
           nearestCombatEnemy.velocity,
         );
-        const plan = planShortHorizonMovementToHex(
+        const selected = selectCorrectiveInterceptBurn(
           ship,
           interceptHex,
           map,
           state.destroyedBases,
+          true,
         );
-        const fallbackBurn = findDirectionToward(ship.position, interceptHex);
-        const correctiveBurn = plan?.firstBurn ?? fallbackBurn;
-        const correctiveCourse = computeCourse(ship, correctiveBurn, map, {
-          destroyedBases: state.destroyedBases,
-        });
-
-        if (correctiveCourse.outcome !== 'crash') {
-          bestBurn = correctiveBurn;
+        if (selected) {
+          bestBurn = selected.direction;
           bestOverload = null;
           bestWeakGrav = undefined;
-        } else {
-          const currentDistance = hexDistance(ship.position, interceptHex);
-          const currentProjectedDistance = hexDistance(
-            hexAdd(ship.position, ship.velocity),
-            interceptHex,
-          );
-          const currentBestDistance = Math.min(
-            currentDistance,
-            currentProjectedDistance,
-          );
-          const fallbackCourse = minBy(
-            directions
-              .map((direction) => ({
-                direction,
-                course: computeCourse(ship, direction, map, {
-                  destroyedBases: state.destroyedBases,
-                }),
-              }))
-              .filter(
-                ({ course }) =>
-                  course.outcome !== 'crash' &&
-                  Math.min(
-                    hexDistance(course.destination, interceptHex),
-                    hexDistance(
-                      hexAdd(course.destination, course.newVelocity),
-                      interceptHex,
-                    ),
-                  ) < currentBestDistance,
-              ),
-            ({ course }) =>
-              Math.min(
-                hexDistance(course.destination, interceptHex),
-                hexDistance(
-                  hexAdd(course.destination, course.newVelocity),
-                  interceptHex,
-                ),
-              ),
-          );
-
-          if (fallbackCourse) {
-            bestBurn = fallbackCourse.direction;
-            bestOverload = null;
-            bestWeakGrav = undefined;
-          }
         }
       }
     }

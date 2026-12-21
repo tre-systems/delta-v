@@ -11,7 +11,7 @@ import type {
   TransferOrder,
 } from '../../shared/types/domain';
 import type { ScenarioDefinition } from '../../shared/types/scenario';
-import { TOAST } from '../messages/toasts';
+import { TOAST } from '../messages';
 import { resolveLocalFleetReady } from './fleet';
 import {
   type LocalResolution,

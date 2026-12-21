@@ -3,7 +3,7 @@ import type { GameId } from '../../shared/ids';
 import { asGameId } from '../../shared/ids';
 import type { ReplayTimeline } from '../../shared/replay';
 import type { GameState } from '../../shared/types/domain';
-import { TOAST } from '../messages/toasts';
+import { TOAST } from '../messages';
 import { createReplayController } from './replay-controller';
 
 const createState = (gameId: GameId): GameState => ({

@@ -433,7 +433,6 @@ export const deriveHudViewModel = (
     selectedShipLandingSet: selectedShip
       ? planning.landingShips.has(selectedShip.id)
       : false,
-    torpedoAimingActive: planning.torpedoAimingActive,
     torpedoAccelSteps: planning.torpedoAccelSteps,
     allShipsAcknowledged: myShips
       .filter(isOrderableShip)
@@ -460,7 +459,6 @@ export const deriveHudViewModel = (
         )?.ordnanceType ?? null)
       : null,
     queuedLaunchCount: planning.queuedOrdnanceLaunches.length,
-    queuedCombatAttackCount: planning.queuedAttacks.length,
     combatTargetLabel: combatTargetPresentation?.label ?? null,
     combatAttackImpossible: combatTargetPresentation?.impossible ?? false,
     multipleShipsAlive: myShips.filter(isOrderableShip).length > 1,

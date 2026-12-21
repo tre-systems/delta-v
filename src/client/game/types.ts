@@ -64,7 +64,6 @@ export interface HudViewModel {
   /** Body reached by the selected ship's legal landing course. */
   selectedShipLandingBody: string | null;
   selectedShipLandingSet: boolean;
-  torpedoAimingActive: boolean;
   torpedoAccelSteps: 1 | 2 | null;
   allShipsAcknowledged: boolean;
   /** Orderable ships this turn (astrogation progress denominator). */
@@ -76,8 +75,6 @@ export interface HudViewModel {
   allOrdnanceShipsAcknowledged: boolean;
   queuedOrdnanceType: string | null;
   queuedLaunchCount: number;
-  /** Batch-combat attacks queued locally before FIRE ALL (not single-ship resolution). */
-  queuedCombatAttackCount: number;
   /** Short label for the focused combat target (HUD status line). */
   combatTargetLabel: string | null;
   /** True when even a natural 6 cannot damage the focused target. */

@@ -9,7 +9,7 @@ import type {
   PlayerState,
   Ship,
 } from '../../shared/types/domain';
-import { buildAstrogationOrders } from './astrogation-orders';
+import { buildAstrogationOrders } from './astrogation-actions';
 import { deriveHudViewModel } from './hud-view-model';
 import {
   getGameOverStats,

@@ -6,17 +6,15 @@ import { computeCourse } from '../../shared/movement';
 import type { SolarSystemMap } from '../../shared/types/domain';
 import { initAudio, isMuted, setMuted } from '../audio';
 import { byId, hide } from '../dom';
-import { isClientFeatureEnabled } from '../feature-flags';
 import {
   bindGameClientBrowserEvents,
   bindServiceWorkerControllerReload,
 } from '../game-client-browser';
 import type { InputHandler } from '../input';
-import { TOAST } from '../messages/toasts';
+import { TOAST } from '../messages';
 import type { Renderer } from '../renderer/renderer';
 import type { UIEvent } from '../ui/events';
 import type { UIManager } from '../ui/ui';
-import { startVersionCheck } from '../version-check';
 import type { KeyboardAction } from './keyboard';
 import { deriveKeyboardAction } from './keyboard';
 import { getOrdnanceActionableShipIds } from './ordnance';
@@ -101,105 +99,95 @@ const deriveSelectedShipWeakGravityToggleChoices = (
   };
 };
 
+const buildKeyboardShortcutContext = (
+  deps: Pick<
+    BrowserBindingDeps,
+    'getState' | 'getMap' | 'hasGameState' | 'getGameState' | 'getPlanningState'
+  >,
+  typingInInput: boolean,
+): Parameters<typeof deriveKeyboardAction>[0] => {
+  const planning = deps.getPlanningState();
+  const gameState = deps.getGameState();
+  const map = deps.getMap();
+  const selectedShip =
+    gameState?.ships.find((ship) => ship.id === planning.selectedShipId) ??
+    null;
+  const burn = selectedShip
+    ? (planning.burns.get(selectedShip.id) ?? null)
+    : null;
+
+  return {
+    state: deps.getState(),
+    hasGameState: deps.hasGameState(),
+    typingInInput,
+    selectedShipId: planning.selectedShipId,
+    selectedShipCanOverload:
+      selectedShip !== null &&
+      burn !== null &&
+      Boolean(SHIP_STATS[selectedShip.type]?.canOverload) &&
+      selectedShip.fuel >= 2 &&
+      !selectedShip.overloadUsed &&
+      selectedShip.damage.disabledTurns === 0,
+    selectedShipBurnDirection: burn,
+    selectedShipOverloadDirection: selectedShip
+      ? (planning.overloads.get(selectedShip.id) ?? null)
+      : null,
+    selectedShipWeakGravityChoices:
+      gameState && map
+        ? deriveSelectedShipWeakGravityToggleChoices(gameState, map, planning)
+        : null,
+    combatTargetId: planning.combatTargetId,
+    torpedoAccelActive: planning.torpedoAccel !== null,
+    torpedoAccelDirection: planning.torpedoAccel,
+    torpedoAccelSteps: planning.torpedoAccelSteps,
+    allShipsAcknowledged: gameState
+      ? getOrderableShipsForPlayer(gameState, gameState.activePlayer).every(
+          (ship) =>
+            ship.damage.disabledTurns > 0 ||
+            planning.acknowledgedShips.has(ship.id),
+        )
+      : false,
+    allOrdnanceShipsAcknowledged: gameState
+      ? getOrdnanceActionableShipIds(
+          gameState,
+          gameState.activePlayer,
+          map,
+        ).every((shipId) => planning.acknowledgedOrdnanceShips.has(shipId))
+      : true,
+    hasSelectedShip: planning.selectedShipId !== null,
+  };
+};
+
+const GAMEPAD_CONTROL_KEYS: Record<
+  GamepadShortcutControl,
+  { key: string; shiftKey: boolean }
+> = {
+  confirm: { key: 'Enter', shiftKey: false },
+  cancel: { key: 'Escape', shiftKey: false },
+  previousShip: { key: 'Tab', shiftKey: true },
+  nextShip: { key: 'Tab', shiftKey: false },
+  previousTarget: { key: '[', shiftKey: false },
+  nextTarget: { key: ']', shiftKey: false },
+  previousAttacker: { key: '{', shiftKey: false },
+  nextAttacker: { key: '}', shiftKey: false },
+  toggleLog: { key: 'l', shiftKey: false },
+  focusNearestEnemy: { key: 'e', shiftKey: false },
+  focusOwnFleet: { key: 'h', shiftKey: false },
+  toggleHelp: { key: '/', shiftKey: false },
+  toggleMute: { key: 'm', shiftKey: false },
+};
+
 const getGamepadShortcutAction = (
   deps: Pick<
     BrowserBindingDeps,
     'getState' | 'getMap' | 'hasGameState' | 'getGameState' | 'getPlanningState'
   >,
   control: GamepadShortcutControl,
-): KeyboardAction => {
-  const planning = deps.getPlanningState();
-  const gameState = deps.getGameState();
-  const selectedShip =
-    gameState?.ships.find((ship) => ship.id === planning.selectedShipId) ??
-    null;
-  const selectedShipWeakGravityChoices =
-    gameState && deps.getMap()
-      ? deriveSelectedShipWeakGravityToggleChoices(
-          gameState,
-          deps.getMap(),
-          planning,
-        )
-      : null;
-  const context = {
-    state: deps.getState(),
-    hasGameState: deps.hasGameState(),
-    typingInInput: false,
-    selectedShipId: planning.selectedShipId,
-    selectedShipCanOverload:
-      selectedShip !== null &&
-      planning.burns.get(selectedShip.id) !== null &&
-      planning.burns.get(selectedShip.id) !== undefined &&
-      Boolean(SHIP_STATS[selectedShip.type]?.canOverload) &&
-      selectedShip.fuel >= 2 &&
-      !selectedShip.overloadUsed &&
-      selectedShip.damage.disabledTurns === 0,
-    selectedShipBurnDirection:
-      selectedShip !== null
-        ? (planning.burns.get(selectedShip.id) ?? null)
-        : null,
-    selectedShipOverloadDirection:
-      selectedShip !== null
-        ? (planning.overloads.get(selectedShip.id) ?? null)
-        : null,
-    selectedShipWeakGravityChoices,
-    combatTargetId: planning.combatTargetId,
-    queuedAttackCount: planning.queuedAttacks.length,
-    torpedoAccelActive: planning.torpedoAccel !== null,
-    torpedoAimingActive: planning.torpedoAimingActive,
-    torpedoAccelDirection: planning.torpedoAccel,
-    torpedoAccelSteps: planning.torpedoAccelSteps,
-    allShipsAcknowledged: (() => {
-      if (!gameState) return false;
-      return getOrderableShipsForPlayer(
-        gameState,
-        gameState.activePlayer,
-      ).every(
-        (ship) =>
-          ship.damage.disabledTurns > 0 ||
-          planning.acknowledgedShips.has(ship.id),
-      );
-    })(),
-    allOrdnanceShipsAcknowledged: (() => {
-      if (!gameState) return true;
-      return getOrdnanceActionableShipIds(
-        gameState,
-        gameState.activePlayer,
-        deps.getMap(),
-      ).every((shipId) => planning.acknowledgedOrdnanceShips.has(shipId));
-    })(),
-    hasSelectedShip: planning.selectedShipId !== null,
-  } satisfies Parameters<typeof deriveKeyboardAction>[0];
-
-  switch (control) {
-    case 'confirm':
-      return deriveKeyboardAction(context, { key: 'Enter', shiftKey: false });
-    case 'cancel':
-      return deriveKeyboardAction(context, { key: 'Escape', shiftKey: false });
-    case 'previousShip':
-      return deriveKeyboardAction(context, { key: 'Tab', shiftKey: true });
-    case 'nextShip':
-      return deriveKeyboardAction(context, { key: 'Tab', shiftKey: false });
-    case 'previousTarget':
-      return deriveKeyboardAction(context, { key: '[', shiftKey: false });
-    case 'nextTarget':
-      return deriveKeyboardAction(context, { key: ']', shiftKey: false });
-    case 'previousAttacker':
-      return deriveKeyboardAction(context, { key: '{', shiftKey: false });
-    case 'nextAttacker':
-      return deriveKeyboardAction(context, { key: '}', shiftKey: false });
-    case 'toggleLog':
-      return deriveKeyboardAction(context, { key: 'l', shiftKey: false });
-    case 'focusNearestEnemy':
-      return deriveKeyboardAction(context, { key: 'e', shiftKey: false });
-    case 'focusOwnFleet':
-      return deriveKeyboardAction(context, { key: 'h', shiftKey: false });
-    case 'toggleHelp':
-      return deriveKeyboardAction(context, { key: '/', shiftKey: false });
-    case 'toggleMute':
-      return deriveKeyboardAction(context, { key: 'm', shiftKey: false });
-  }
-};
+): KeyboardAction =>
+  deriveKeyboardAction(
+    buildKeyboardShortcutContext(deps, false),
+    GAMEPAD_CONTROL_KEYS[control],
+  );
 
 const bindMainBrowserEvents = (deps: BrowserBindingDeps): (() => void) =>
   bindGameClientBrowserEvents({
@@ -209,83 +197,10 @@ const bindMainBrowserEvents = (deps: BrowserBindingDeps): (() => void) =>
     soundBtn: deps.soundBtn,
     getKeyboardAction: (event) =>
       deriveKeyboardAction(
-        {
-          selectedShipWeakGravityChoices: (() => {
-            const gs = deps.getGameState?.();
-            const map = deps.getMap();
-            const planning = deps.getPlanningState();
-
-            if (!gs || !map) return null;
-
-            return deriveSelectedShipWeakGravityToggleChoices(
-              gs,
-              map,
-              planning,
-            );
-          })(),
-          state: deps.getState(),
-          hasGameState: deps.hasGameState(),
-          typingInInput: event.target instanceof HTMLInputElement,
-          selectedShipId: deps.getPlanningState().selectedShipId,
-          selectedShipCanOverload: (() => {
-            const gs = deps.getGameState?.();
-            const planning = deps.getPlanningState();
-            const selectedShip =
-              gs?.ships.find((ship) => ship.id === planning.selectedShipId) ??
-              null;
-
-            if (!selectedShip) return false;
-
-            const burn = planning.burns.get(selectedShip.id) ?? null;
-
-            return (
-              burn !== null &&
-              Boolean(SHIP_STATS[selectedShip.type]?.canOverload) &&
-              selectedShip.fuel >= 2 &&
-              !selectedShip.overloadUsed &&
-              selectedShip.damage.disabledTurns === 0
-            );
-          })(),
-          selectedShipBurnDirection: (() => {
-            const planning = deps.getPlanningState();
-            return planning.selectedShipId
-              ? (planning.burns.get(planning.selectedShipId) ?? null)
-              : null;
-          })(),
-          selectedShipOverloadDirection: (() => {
-            const planning = deps.getPlanningState();
-            return planning.selectedShipId
-              ? (planning.overloads.get(planning.selectedShipId) ?? null)
-              : null;
-          })(),
-          combatTargetId: deps.getPlanningState().combatTargetId,
-          queuedAttackCount: deps.getPlanningState().queuedAttacks.length,
-          torpedoAccelActive: deps.getPlanningState().torpedoAccel !== null,
-          torpedoAimingActive: deps.getPlanningState().torpedoAimingActive,
-          torpedoAccelDirection: deps.getPlanningState().torpedoAccel,
-          torpedoAccelSteps: deps.getPlanningState().torpedoAccelSteps,
-          allShipsAcknowledged: (() => {
-            const gs = deps.getGameState?.();
-            if (!gs) return false;
-            const planning = deps.getPlanningState();
-            return getOrderableShipsForPlayer(gs, gs.activePlayer).every(
-              (s) =>
-                s.damage.disabledTurns > 0 ||
-                planning.acknowledgedShips.has(s.id),
-            );
-          })(),
-          allOrdnanceShipsAcknowledged: (() => {
-            const gs = deps.getGameState?.();
-            if (!gs) return true;
-            const planning = deps.getPlanningState();
-            return getOrdnanceActionableShipIds(
-              gs,
-              gs.activePlayer,
-              deps.getMap(),
-            ).every((shipId) => planning.acknowledgedOrdnanceShips.has(shipId));
-          })(),
-          hasSelectedShip: deps.getPlanningState().selectedShipId !== null,
-        },
+        buildKeyboardShortcutContext(
+          deps,
+          event.target instanceof HTMLInputElement,
+        ),
         { key: event.key, shiftKey: event.shiftKey },
       ),
     onKeyboardAction: (action) => deps.onKeyboardAction(action),
@@ -336,10 +251,6 @@ export const autoJoinFromUrl = (
       return;
     }
     if (viewer === 'spectator') {
-      if (!isClientFeatureEnabled('spectatorMode')) {
-        setMenuState();
-        return;
-      }
       spectateGame(code);
     } else {
       joinGame(code, playerToken);
@@ -361,77 +272,6 @@ export const setupServiceWorkerReload = () => {
   ) {
     bindServiceWorkerControllerReload(navigator.serviceWorker, window.location);
   }
-};
-
-// Show the fixed "new version available" banner and wire its buttons.
-// The banner element lives in index.html so the markup is present even
-// before JS boots; this just un-hides it and owns the button handlers.
-// Returns a dispose callback that hides the banner and removes listeners
-// — used by tests; in production the banner lives for the rest of the
-// session until the user clicks Reload or Dismiss.
-const attachNewVersionBanner = (): (() => void) => {
-  const banner = document.getElementById('newVersionBanner');
-  if (!banner) return () => {};
-  const reloadBtn = document.getElementById('newVersionReloadBtn');
-  const dismissBtn = document.getElementById('newVersionDismissBtn');
-  banner.removeAttribute('hidden');
-
-  const reload = (): void => {
-    window.location.reload();
-  };
-  const dismiss = (): void => {
-    banner.setAttribute('hidden', '');
-  };
-
-  reloadBtn?.addEventListener('click', reload);
-  dismissBtn?.addEventListener('click', dismiss);
-  return () => {
-    reloadBtn?.removeEventListener('click', reload);
-    dismissBtn?.removeEventListener('click', dismiss);
-    banner.setAttribute('hidden', '');
-  };
-};
-
-const getCurrentBundleHash = (): string | null => {
-  const scripts = Array.from(document.querySelectorAll('script[src]'));
-  for (const script of scripts) {
-    const src = script.getAttribute('src');
-    if (!src?.includes('client.js')) continue;
-    try {
-      const url = new URL(src, window.location.href);
-      const hash = url.searchParams.get('v')?.trim();
-      if (hash) return hash;
-    } catch {
-      // Ignore malformed script src values and fall through to the next.
-    }
-  }
-  return null;
-};
-
-export const setupVersionCheck = (): (() => void) | null => {
-  // Same gate as service-worker registration: local dev reloads on its
-  // own via esbuild/wrangler, and the build hash never changes there,
-  // so there is nothing useful for this poller to signal.
-  if (
-    window.location.hostname === 'localhost' ||
-    window.location.hostname === '127.0.0.1'
-  ) {
-    return null;
-  }
-
-  let detachBanner: (() => void) | null = null;
-  const disposePoll = startVersionCheck({
-    currentHash: getCurrentBundleHash(),
-    onNewVersion: () => {
-      if (detachBanner) return;
-      detachBanner = attachNewVersionBanner();
-    },
-  });
-
-  return () => {
-    disposePoll();
-    detachBanner?.();
-  };
 };
 
 // Subset of MainInteractionController that setupClientRuntime needs.

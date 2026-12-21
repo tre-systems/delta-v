@@ -2,10 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { asGameId, asShipId } from '../../shared/ids';
 import type { GameState, PlayerState, Ship } from '../../shared/types/domain';
 import type { ClientState } from './phase';
-import {
-  type PhaseControllerDeps,
-  transitionClientPhase,
-} from './phase-controller';
+import { type PhaseControllerDeps, transitionClientPhase } from './phase';
 
 const createShip = (overrides: Partial<Ship> = {}): Ship => ({
   id: asShipId('ship-0'),

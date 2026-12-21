@@ -23,7 +23,6 @@ import {
   type PlayerId,
 } from '../../shared/types/domain';
 import type { C2S } from '../../shared/types/protocol';
-import type { ScenarioDefinition } from '../../shared/types/scenario';
 import {
   type ActionAcceptedMessage,
   type ActionRejectedMessage,
@@ -93,7 +92,6 @@ export type GameStateActionHandler<
 
 interface ActionDeps {
   map: ReturnType<typeof import('../../shared/map-data').buildSolarSystemMap>;
-  getScenario: () => Promise<ScenarioDefinition>;
   getActionRng: () => Promise<() => number>;
   publishStateChange: (
     state: GameState,

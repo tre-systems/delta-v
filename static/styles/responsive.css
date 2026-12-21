@@ -473,11 +473,6 @@
     max-width: 24ch;
   }
 
-  .menu-install-prompt {
-    align-items: flex-start;
-    flex-direction: column;
-  }
-
   .game-code {
     letter-spacing: 0.28em;
     text-indent: 0.28em;

@@ -11,7 +11,7 @@ import {
   deriveGameStartClientState,
   deriveReconnectAttemptPlan,
   getReconnectDelayMs,
-} from './network';
+} from './connection';
 
 describe('game-client-network', () => {
   it('derives fleet-building and turn-based game start states', () => {

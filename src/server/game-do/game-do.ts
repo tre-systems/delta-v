@@ -23,7 +23,6 @@ import {
   type Result,
 } from '../../shared/types/domain';
 import type { S2C } from '../../shared/types/protocol';
-import { recordMatchAction } from '../app-usage';
 import {
   isValidPlayerToken,
   type RoomConfig,
@@ -48,29 +47,22 @@ import {
   getEventStreamLength,
   getMatchSeed,
   getProjectedCurrentStateRaw,
+  purgeMatchScopedStorage,
 } from './archive';
-import { purgeMatchScopedStorage } from './archive-storage';
 import {
   AGENT_AUTOPLAY_TIMEOUT_MS,
   BOT_THINK_TIME_MS,
   buildBotAction,
   SERVER_AGENT_AI_DIFFICULTY,
 } from './bot';
-import { broadcastMessage } from './broadcast';
 import {
-  isCoachAllowedInRoom,
-  parseCoachMessage,
-  setCoachDirective,
-} from './coach';
-import { isDurableObjectCodeUpdateError } from './code-update';
-import { handleGameDoFetch } from './fetch';
-import {
+  handleGameDoFetch,
   handleInitRequest,
   handleJoinCheckRequest,
   handleReplayRequest,
   type JoinAttemptSuccess,
   resolveJoinAttempt as resolveJoinAttemptRequest,
-} from './http-handlers';
+} from './http';
 import {
   getRequiredRematchVotes,
   handleRematchRequest,
@@ -93,23 +85,26 @@ import {
   readAlarmDeadlines,
   readDisconnectedPlayer,
 } from './session';
-import { dispatchAuxMessage, parseClientSocketMessage } from './socket';
 import { StateWaiters } from './state-waiters';
 import { GAME_DO_STORAGE_KEYS } from './storage-keys';
 import {
+  isDurableObjectCodeUpdateError,
   reportGameAbandoned,
   reportGameDoEngineError,
-  reportGameDoProjectionParityMismatch,
   reportLifecycleEvent,
   reportSideChannelFailure,
-  verifyGameDoProjectionParity,
 } from './telemetry';
-import { handleGameDoWebSocketClose, handleGameDoWebSocketMessage } from './ws';
+import {
+  dispatchAuxMessage,
+  handleGameDoWebSocketClose,
+  handleGameDoWebSocketMessage,
+  parseClientSocketMessage,
+} from './ws';
+
 export interface Env {
-  APP_USAGE?: AnalyticsEngineDataset;
   ASSETS: Fetcher;
   GAME: DurableObjectNamespace;
-  LIVE_REGISTRY?: DurableObjectNamespace;
+  MATCHMAKER?: DurableObjectNamespace;
   DB: D1Database;
   MATCH_ARCHIVE?: R2Bucket;
 }
@@ -141,7 +136,6 @@ export class GameDO extends DurableObject<Env> {
   private readonly lastChatAt = new Map<number, number>();
   private readonly gameStateActionHandlers = createGameStateActionHandlers({
     map: this.map,
-    getScenario: () => this.getScenario().then((s) => s.def),
     getActionRng: () => this.getActionRng(),
     publishStateChange: (state, primaryMessage, options) =>
       this.publishStateChange(state, primaryMessage, options),
@@ -221,18 +215,24 @@ export class GameDO extends DurableObject<Env> {
       return structuredClone(this.currentStateCache.state);
     }
 
-    const projected = await getProjectedCurrentStateRaw(this.storage, gameId);
+    const stored = await this.storage.get<GameState>(
+      GAME_DO_STORAGE_KEYS.currentState,
+    );
+    const state =
+      stored && stored.gameId === gameId
+        ? stored
+        : await getProjectedCurrentStateRaw(this.storage, gameId);
 
-    if (projected) {
+    if (state) {
       this.currentStateCache = {
         gameId,
-        state: structuredClone(projected),
+        state: structuredClone(state),
       };
     } else {
       this.currentStateCache = null;
     }
 
-    return projected;
+    return state;
   }
 
   private async getRoomConfig(): Promise<RoomConfig | null> {
@@ -361,6 +361,7 @@ export class GameDO extends DurableObject<Env> {
     this.currentStateCache = null;
     await Promise.all([
       this.storage.put(GAME_DO_STORAGE_KEYS.roomArchived, true),
+      this.storage.delete(GAME_DO_STORAGE_KEYS.currentState),
       this.storage.delete(GAME_DO_STORAGE_KEYS.botTurnAt),
       this.storage.delete(GAME_DO_STORAGE_KEYS.disconnectAt),
       this.storage.delete(GAME_DO_STORAGE_KEYS.disconnectTime),
@@ -368,11 +369,6 @@ export class GameDO extends DurableObject<Env> {
       this.storage.delete(GAME_DO_STORAGE_KEYS.inactivityAt),
       this.storage.delete(GAME_DO_STORAGE_KEYS.rematchRequests),
       this.storage.delete(GAME_DO_STORAGE_KEYS.turnTimeoutAt),
-      // Clear any live coach directives so the next match in this room
-      // starts fresh. matchCoached is intentionally NOT cleared — future
-      // leaderboard code uses it to tag the archived match.
-      this.storage.delete(GAME_DO_STORAGE_KEYS.coachDirectiveSeat0),
-      this.storage.delete(GAME_DO_STORAGE_KEYS.coachDirectiveSeat1),
       clearAllHostedMcpSessionState(this.storage),
     ]);
     // Drop per-match residue (event chunks, seq cursor, matchSeed,
@@ -565,28 +561,6 @@ export class GameDO extends DurableObject<Env> {
     );
   };
 
-  private reportProjectionParityMismatch = async (
-    gameId: import('../../shared/ids').GameId,
-    liveState: GameState,
-  ): Promise<void> => {
-    await reportGameDoProjectionParityMismatch({
-      storage: this.storage,
-      db: this.env.DB,
-      waitUntil: (promise) => this.waitUntil(promise),
-      gameId,
-      liveState,
-    });
-  };
-
-  private async verifyProjectionParity(state: GameState): Promise<void> {
-    await verifyGameDoProjectionParity(
-      this.storage,
-      state,
-      (gameId, liveState) =>
-        this.reportProjectionParityMismatch(gameId, liveState),
-    );
-  }
-
   private isSpectatorSocket(socket: WebSocket): boolean {
     return this.getTags(socket).includes('spectator');
   }
@@ -620,35 +594,7 @@ export class GameDO extends DurableObject<Env> {
       broadcast: (outbound) => this.broadcast(outbound),
       handleRematch: (rematchPlayerId, targetWs) =>
         this.handleRematch(rematchPlayerId, targetWs),
-      handleCoach: (senderId, rawText) =>
-        this.maybeStoreCoachDirective(senderId, rawText),
     });
-  }
-
-  // Coach-directive intercept for the chat handler. Returns true when the
-  // message was consumed as a /coach whisper (caller must not broadcast).
-  private async maybeStoreCoachDirective(
-    senderId: PlayerId,
-    rawText: string,
-  ): Promise<boolean> {
-    const parsed = parseCoachMessage(rawText);
-    if (!parsed) return false;
-    const roomConfig = await this.getRoomConfig();
-    if (roomConfig && !isCoachAllowedInRoom(roomConfig)) {
-      // Consume without storing or broadcasting: the sender meant a
-      // private whisper, and rated matches must not accept directives
-      // aimed at the opposing agent.
-      return true;
-    }
-    const state = await this.getCurrentGameState();
-    const turnReceived = state?.turnNumber ?? 0;
-    const targetSeat: PlayerId = senderId === 0 ? 1 : 0;
-    await setCoachDirective(this.storage, targetSeat, {
-      text: parsed.text,
-      turnReceived,
-      acknowledged: false,
-    });
-    return true;
   }
 
   // --- WebSocket lifecycle ---
@@ -670,6 +616,7 @@ export class GameDO extends DurableObject<Env> {
         send: (ws, msg) => this.send(ws, msg),
         broadcast: (msg) => this.broadcast(msg),
         getLatestGameId: () => this.getLatestGameId(),
+        getCurrentGameState: () => this.getCurrentGameState(),
         storage: this.storage,
         initGame: () => this.initGame(),
         touchInactivity: () => this.touchInactivity(),
@@ -830,8 +777,6 @@ export class GameDO extends DurableObject<Env> {
         waitUntil: (promise) => this.waitUntil(promise),
         getGameCode: () => this.getGameCode(),
         getRoomConfig: () => this.getRoomConfig(),
-        verifyProjectionParity: (nextState) =>
-          this.verifyProjectionParity(nextState),
         broadcastStateChange: (
           nextState,
           nextPrimaryMessage,
@@ -865,11 +810,6 @@ export class GameDO extends DurableObject<Env> {
       const code = await this.getGameCode();
       const roomConfig = await this.getRoomConfig();
       this.deregisterLiveMatch(code);
-      recordMatchAction(
-        this.env.APP_USAGE,
-        'online_game_ended',
-        roomConfig?.agentSandbox,
-      );
       reportLifecycleEvent(
         { db: this.env.DB, waitUntil: (p) => this.waitUntil(p) },
         'game_ended',
@@ -1080,8 +1020,8 @@ export class GameDO extends DurableObject<Env> {
     );
   }
 
-  // Fire-and-forget notification to the LIVE_REGISTRY singleton DO.
-  // Never blocks game flow. Failures are reported through
+  // Fire-and-forget notification to the MATCHMAKER singleton DO's live
+  // registry. Never blocks game flow. Failures are reported through
   // `reportSideChannelFailure` so operators can see when matches stop
   // registering / deregistering rather than silently disappearing from
   // /matches.
@@ -1091,17 +1031,17 @@ export class GameDO extends DurableObject<Env> {
     playerKeys: string[],
     opts?: { publicVisible?: boolean },
   ): void {
-    const reg = this.env.LIVE_REGISTRY;
-    if (!reg) return;
+    const matchmaker = this.env.MATCHMAKER;
+    if (!matchmaker) return;
     const deps = {
       db: this.env.DB,
       waitUntil: (p: Promise<unknown>) => this.waitUntil(p),
     };
     this.waitUntil(
-      reg
-        .get(reg.idFromName('global'))
+      matchmaker
+        .get(matchmaker.idFromName('global'))
         .fetch(
-          new Request('https://live-registry.internal/register', {
+          new Request('https://matchmaker.internal/live/register', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
@@ -1135,17 +1075,17 @@ export class GameDO extends DurableObject<Env> {
   }
 
   private deregisterLiveMatch(code: string): void {
-    const reg = this.env.LIVE_REGISTRY;
-    if (!reg) return;
+    const matchmaker = this.env.MATCHMAKER;
+    if (!matchmaker) return;
     const deps = {
       db: this.env.DB,
       waitUntil: (p: Promise<unknown>) => this.waitUntil(p),
     };
     this.waitUntil(
-      reg
-        .get(reg.idFromName('global'))
+      matchmaker
+        .get(matchmaker.idFromName('global'))
         .fetch(
-          new Request(`https://live-registry.internal/deregister/${code}`, {
+          new Request(`https://matchmaker.internal/live/deregister/${code}`, {
             method: 'DELETE',
           }),
         )
@@ -1179,7 +1119,7 @@ export class GameDO extends DurableObject<Env> {
       publishStateChange: (state, primaryMessage, options) =>
         this.publishStateChange(state, primaryMessage, options),
     });
-    // Register the new match in the LIVE_REGISTRY for the /matches page.
+    // Register the new match in the MatchmakerDO live registry for /matches.
     const roomConfig = await this.getRoomConfig();
     const code = await this.getGameCode();
     const scenario = roomConfig?.scenario ?? 'duel';
@@ -1194,7 +1134,6 @@ export class GameDO extends DurableObject<Env> {
       publicVisible: !agentSandbox,
     });
     const gameId = await this.getLatestGameId();
-    recordMatchAction(this.env.APP_USAGE, 'online_game_started', agentSandbox);
     reportLifecycleEvent(
       { db: this.env.DB, waitUntil: (p) => this.waitUntil(p) },
       'game_started',
@@ -1226,7 +1165,7 @@ export class GameDO extends DurableObject<Env> {
       state.ships.some((ship) => ship.identity && !ship.identity.revealed);
 
     if (!hasHiddenInfo) {
-      broadcastMessage(this.ctx, primary);
+      this.broadcastRaw(primary);
     } else {
       for (const playerId of [0, 1] as const) {
         const playerSockets = this.getWebSockets(`player:${playerId}`);
@@ -1260,12 +1199,15 @@ export class GameDO extends DurableObject<Env> {
     }
 
     for (const playerId of [0, 1] as const) {
-      const filtered = {
-        ...primary,
-        state: filterStateForPlayer(state, playerId),
-      } as S2C;
       this.waitUntil(
-        appendHostedMcpSeatEvent(this.storage, playerId, filtered),
+        appendHostedMcpSeatEvent(this.storage, playerId, () =>
+          hasHiddenInfo
+            ? ({
+                ...primary,
+                state: filterStateForPlayer(state, playerId),
+              } as S2C)
+            : primary,
+        ),
       );
     }
     if (state.phase === 'gameOver') {
@@ -1307,8 +1249,17 @@ export class GameDO extends DurableObject<Env> {
     } catch {}
   }
 
+  private broadcastRaw(msg: S2C) {
+    const data = JSON.stringify(msg);
+    for (const ws of this.getWebSockets()) {
+      try {
+        ws.send(data);
+      } catch {}
+    }
+  }
+
   private broadcast(msg: S2C) {
-    broadcastMessage(this.ctx, msg);
+    this.broadcastRaw(msg);
     for (const playerId of [0, 1] as const) {
       this.waitUntil(appendHostedMcpSeatEvent(this.storage, playerId, msg));
     }

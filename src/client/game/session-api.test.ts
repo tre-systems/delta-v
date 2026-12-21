@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { asGameId } from '../../shared/ids';
-import { TOAST } from '../messages/toasts';
+import { TOAST } from '../messages';
 import { createSessionApi, type SessionApiDeps } from './session-api';
 import { stubClientSession } from './session-model';
 import { createSessionTokenService } from './session-token-service';

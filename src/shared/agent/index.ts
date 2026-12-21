@@ -8,12 +8,6 @@ export {
   computeActionEffects,
 } from './action-effects';
 export {
-  type ApplyActionFailure,
-  type ApplyActionResult,
-  type ApplyActionSuccess,
-  applyAgentAction,
-} from './apply-action';
-export {
   type LabeledCandidate,
   labelCandidate,
   labelCandidates,
@@ -40,15 +34,6 @@ export {
   shapeObservationState,
   withCompactObservationState,
 } from './observation';
-export {
-  normalizeQuickMatchServerUrl,
-  type PollQuickMatchTicketArgs,
-  pollQuickMatchTicket,
-  type QuickMatchArgs,
-  type QuickMatchResult,
-  queueForMatch,
-  requireMatchedQuickMatch,
-} from './quick-match';
 export {
   AGENT_AUTOPLAY_TIMEOUT_MS,
   AGENT_DEADLINE_ESTIMATE_SAFETY_MS,
@@ -79,17 +64,11 @@ export {
   readRulesResourceText,
   rulesScenarioUri,
 } from './resources';
-export {
-  renderSpatialGrid,
-  type SpatialGridOptions,
-} from './spatial-grid';
-export { buildTacticalFeatures, type TacticalFeatures } from './tactical';
 export type {
   AgentReadyInfo,
   AgentReadyReason,
   AgentTurnInput,
   AgentTurnResponse,
-  CoachDirective,
   LastTurnAutoPlayed,
   LegalActionEnemyInfo,
   LegalActionInfo,

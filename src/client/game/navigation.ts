@@ -7,6 +7,9 @@ import type {
   Ship,
   SolarSystemMap,
 } from '../../shared/types/domain';
+import { TOAST } from '../messages';
+import { HEX_SIZE, type Renderer } from '../renderer/renderer';
+import type { PlanningSelectionStore } from './planning';
 
 const getOwnedShips = (state: GameState, playerId: PlayerId | -1): Ship[] => {
   if (playerId < 0) return [];
@@ -210,4 +213,58 @@ export const getObjectiveBearingScreenDegrees = (
   }
 
   return (Math.atan2(dy, dx) * 180) / Math.PI;
+};
+
+export interface CameraControllerDeps {
+  getGameState: () => GameState | null;
+  getPlayerId: () => PlayerId | -1;
+  getPlanningState: () => PlanningSelectionStore;
+  renderer: Renderer;
+  logText: (text: string, cssClass?: string) => void;
+}
+
+export const cycleShip = (
+  deps: CameraControllerDeps,
+  direction: number,
+): void => {
+  const state = deps.getGameState();
+  if (!state) return;
+  const nextShip = getNextSelectedShip(
+    state,
+    deps.getPlayerId(),
+    deps.getPlanningState().selectedShipId,
+    direction,
+  );
+  if (!nextShip) return;
+  deps.getPlanningState().setSelectedShipId(nextShip.id);
+  deps.renderer.centerOnHex(nextShip.position);
+};
+
+export const focusNearestEnemy = (deps: CameraControllerDeps): void => {
+  const state = deps.getGameState();
+  if (!state) return;
+  const position = getNearestEnemyPosition(
+    state,
+    deps.getPlayerId(),
+    deps.renderer.camera.x,
+    deps.renderer.camera.y,
+    HEX_SIZE,
+  );
+  if (!position) {
+    deps.logText(TOAST.gameplay.noDetectedEnemies, 'log-env');
+    return;
+  }
+  deps.renderer.centerOnHex(position);
+};
+
+export const focusOwnFleet = (deps: CameraControllerDeps): void => {
+  const state = deps.getGameState();
+  if (!state) return;
+  const position = getOwnFleetFocusPosition(
+    state,
+    deps.getPlayerId(),
+    deps.getPlanningState().selectedShipId,
+  );
+  if (!position) return;
+  deps.renderer.centerOnHex(position);
 };

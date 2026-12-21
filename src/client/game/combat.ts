@@ -71,31 +71,7 @@ const getActiveSplitGroupForAttacker = (state: GameState, attackerId: string) =>
       group.attackerIds.includes(attackerId as ShipId),
   ) ?? null;
 
-const areShipsInSameHex = (ships: readonly Ship[]): boolean => {
-  if (ships.length <= 1) return true;
-
-  const first = ships[0];
-  if (!first) return true;
-
-  const firstHex = hexKey(first.position);
-  return ships.every((ship) => hexKey(ship.position) === firstHex);
-};
-
-const getCommittedAttackers = (queuedAttacks: CombatAttack[]): Set<string> => {
-  return new Set(queuedAttacks.flatMap((attack) => attack.attackerIds));
-};
-
-const getTargetedKeys = (queuedAttacks: CombatAttack[]): Set<string> => {
-  return new Set(
-    queuedAttacks.map((attack) => `${attack.targetType}:${attack.targetId}`),
-  );
-};
-
-const getAvailableCombatAttackers = (
-  state: GameState,
-  playerId: PlayerId,
-  committedAttackers: Set<string>,
-) => {
+const getAvailableCombatAttackers = (state: GameState, playerId: PlayerId) => {
   const splitGroupAttackers = getActiveSplitGroupAttackers(state);
 
   return state.ships.filter(
@@ -104,7 +80,6 @@ const getAvailableCombatAttackers = (
       ship.lifecycle !== 'destroyed' &&
       canAttack(ship) &&
       !ship.firedThisPhase &&
-      !committedAttackers.has(ship.id) &&
       !splitGroupAttackers.has(ship.id),
   );
 };
@@ -224,20 +199,13 @@ const getVisibleTargets = (
 export const listCycleableCombatTargets = (
   state: GameState,
   playerId: PlayerId,
-  queuedAttacks: CombatAttack[],
   map: SolarSystemMap,
 ): CombatTargetSelection[] => {
-  const committedAttackers = getCommittedAttackers(queuedAttacks);
-  const availableAttackers = getAvailableCombatAttackers(
-    state,
-    playerId,
-    committedAttackers,
-  ).sort((left, right) => left.id.localeCompare(right.id));
+  const availableAttackers = getAvailableCombatAttackers(state, playerId).sort(
+    (left, right) => left.id.localeCompare(right.id),
+  );
 
-  const excludedKeys = getTargetedKeys(queuedAttacks);
-  for (const key of state.combatTargetedThisPhase ?? []) {
-    excludedKeys.add(key);
-  }
+  const excludedKeys = new Set<string>(state.combatTargetedThisPhase ?? []);
 
   const byKey = new Map<string, CombatTargetSelection>();
 
@@ -305,12 +273,7 @@ export const cycleCombatTargetPlan = (
   map: SolarSystemMap,
   direction: -1 | 1,
 ): CombatTargetPlan | null => {
-  const targets = listCycleableCombatTargets(
-    state,
-    playerId,
-    planning.queuedAttacks,
-    map,
-  );
+  const targets = listCycleableCombatTargets(state, playerId, map);
 
   if (targets.length === 0) {
     return null;
@@ -463,7 +426,6 @@ const resolveOrdnanceAttackers = (
 export const getReusableCombatGroup = (
   state: GameState,
   playerId: PlayerId,
-  queuedAttacks: CombatAttack[],
   targetId: string,
 ): ReusableCombatGroup | null => {
   const target = findTarget(
@@ -490,107 +452,7 @@ export const getReusableCombatGroup = (
     };
   }
 
-  for (let index = queuedAttacks.length - 1; index >= 0; index--) {
-    const queued = queuedAttacks[index];
-
-    if (queued.targetType !== 'ship') continue;
-
-    const queuedTarget = state.ships.find(
-      (ship) => ship.id === queued.targetId && ship.lifecycle !== 'destroyed',
-    );
-
-    if (!queuedTarget || !hexEqual(queuedTarget.position, target.position)) {
-      continue;
-    }
-
-    const groupKey = getGroupKey(queued.attackerIds);
-
-    const attackers = getAttackersByIds(state, queued.attackerIds);
-
-    if (
-      attackers.length !== queued.attackerIds.length ||
-      !areShipsInSameHex(attackers)
-    ) {
-      continue;
-    }
-
-    const maxStrength = getCombatStrength(attackers);
-    let allocatedStrength = 0;
-
-    for (const attack of queuedAttacks) {
-      if (attack.targetType !== 'ship') {
-        continue;
-      }
-
-      if (getGroupKey(attack.attackerIds) !== groupKey) {
-        continue;
-      }
-
-      const attackTarget = state.ships.find(
-        (ship) => ship.id === attack.targetId && ship.lifecycle !== 'destroyed',
-      );
-
-      if (!attackTarget || !hexEqual(attackTarget.position, target.position)) {
-        continue;
-      }
-
-      allocatedStrength += attack.attackStrength ?? maxStrength;
-    }
-
-    const remainingStrength = Math.max(0, maxStrength - allocatedStrength);
-
-    if (remainingStrength > 0) {
-      return {
-        attackerIds: [...queued.attackerIds],
-        remainingStrength,
-      };
-    }
-  }
-
   return null;
-};
-
-export const hasSplitFireOptions = (
-  state: GameState,
-  playerId: PlayerId,
-  queuedAttacks: CombatAttack[],
-): boolean => {
-  const queuedTargets = getTargetedKeys(queuedAttacks);
-
-  for (const attack of queuedAttacks) {
-    if (attack.targetType !== 'ship') continue;
-
-    const target = findTarget(
-      state,
-      playerId,
-      'ship',
-      (ship) => ship.id === attack.targetId,
-    );
-
-    if (!target) continue;
-
-    const reusable = getReusableCombatGroup(
-      state,
-      playerId,
-      queuedAttacks,
-      target.id,
-    );
-
-    if (!reusable || reusable.remainingStrength <= 0) {
-      continue;
-    }
-
-    const untargetedSameHex = state.ships.some(
-      (ship) =>
-        isEnemyShipTarget(ship, playerId) &&
-        hexEqual(ship.position, target.position) &&
-        !queuedTargets.has(`ship:${ship.id}`),
-    );
-
-    if (untargetedSameHex) return true;
-  }
-
-  return false;
 };
 
 const clampAttackStrength = (
@@ -621,17 +483,13 @@ export const getCombatTargetAtHex = (
   playerId: PlayerId,
   clickHex: HexCoord,
   map: SolarSystemMap | null,
-  queuedAttacks: CombatAttack[],
   currentTargetId?: string | null,
 ): CombatTargetSelection | null => {
   if (map === null) {
     return null;
   }
 
-  const queuedTargets = getTargetedKeys(queuedAttacks);
-  for (const key of state.combatTargetedThisPhase ?? []) {
-    queuedTargets.add(key);
-  }
+  const excludedTargets = new Set<string>(state.combatTargetedThisPhase ?? []);
 
   const splitTarget = getCycledSelection(
     findTargets(
@@ -639,10 +497,9 @@ export const getCombatTargetAtHex = (
       playerId,
       'ship',
       (ship) =>
-        !queuedTargets.has(`ship:${ship.id}`) &&
+        !excludedTargets.has(`ship:${ship.id}`) &&
         hexEqual(clickHex, ship.position) &&
-        getReusableCombatGroup(state, playerId, queuedAttacks, ship.id) !==
-          null,
+        getReusableCombatGroup(state, playerId, ship.id) !== null,
     ),
     currentTargetId,
   );
@@ -654,12 +511,7 @@ export const getCombatTargetAtHex = (
     };
   }
 
-  const committedAttackers = getCommittedAttackers(queuedAttacks);
-  const availableAttackers = getAvailableCombatAttackers(
-    state,
-    playerId,
-    committedAttackers,
-  );
+  const availableAttackers = getAvailableCombatAttackers(state, playerId);
 
   if (availableAttackers.length === 0) {
     return null;
@@ -689,7 +541,7 @@ export const getCombatTargetAtHex = (
       playerId,
       'ship',
       (ship) =>
-        !queuedTargets.has(`ship:${ship.id}`) &&
+        !excludedTargets.has(`ship:${ship.id}`) &&
         hexEqual(clickHex, ship.position) &&
         availableAttackers.some((attacker) =>
           hasLineOfSight(attacker, ship, map),
@@ -704,7 +556,6 @@ export const getCombatTargetAtHex = (
 export const getLegalCombatAttackers = (
   state: GameState,
   playerId: PlayerId,
-  queuedAttacks: CombatAttack[],
   targetId: string,
   targetType: 'ship' | 'ordnance',
   map: SolarSystemMap | null,
@@ -713,19 +564,14 @@ export const getLegalCombatAttackers = (
 
   const reusableGroup =
     targetType === 'ship'
-      ? getReusableCombatGroup(state, playerId, queuedAttacks, targetId)
+      ? getReusableCombatGroup(state, playerId, targetId)
       : null;
 
   if (reusableGroup) {
     return getAttackersByIds(state, reusableGroup.attackerIds);
   }
 
-  const committedAttackers = getCommittedAttackers(queuedAttacks);
-  const availableAttackers = getAvailableCombatAttackers(
-    state,
-    playerId,
-    committedAttackers,
-  );
+  const availableAttackers = getAvailableCombatAttackers(state, playerId);
 
   const target = getEnemyCombatTarget(state, playerId, targetId, targetType);
 
@@ -744,12 +590,7 @@ export const createCombatTargetPlan = (
 ): CombatTargetPlan => {
   const reusableGroup =
     targetType === 'ship'
-      ? getReusableCombatGroup(
-          state,
-          playerId,
-          planning.queuedAttacks,
-          targetId,
-        )
+      ? getReusableCombatGroup(state, playerId, targetId)
       : null;
 
   if (reusableGroup) {
@@ -764,7 +605,6 @@ export const createCombatTargetPlan = (
   const legalAttackers = getLegalCombatAttackers(
     state,
     playerId,
-    planning.queuedAttacks,
     targetId,
     targetType,
     map,
@@ -805,7 +645,6 @@ export const cycleCombatAttackerPlan = (
   const legalAttackers = getLegalCombatAttackers(
     state,
     playerId,
-    planning.queuedAttacks,
     planning.combatTargetId,
     planning.combatTargetType,
     map,
@@ -916,12 +755,11 @@ const scoreOrdnanceTarget = (
 };
 
 // Find the best visible enemy (ship or nuke) that the given
-// attacker can target, excluding already-queued targets.
+// attacker can target, excluding targets already attacked this phase.
 export const findPreferredTarget = (
   state: GameState,
   playerId: PlayerId,
   attackerShipId: string,
-  queuedAttacks: CombatAttack[],
   map: SolarSystemMap | null,
 ): CombatTargetSelection | null => {
   if (!map) return null;
@@ -931,16 +769,11 @@ export const findPreferredTarget = (
   );
   if (!attacker) return null;
 
-  const queuedTargets = getTargetedKeys(queuedAttacks);
-  // Also exclude targets already attacked this phase (tracked by the engine
-  // during sequential single-combat resolution).
-  for (const key of state.combatTargetedThisPhase ?? []) {
-    queuedTargets.add(key);
-  }
+  const excludedTargets = new Set<string>(state.combatTargetedThisPhase ?? []);
   const splitGroup = getActiveSplitGroupForAttacker(state, attacker.id);
   const enemyShips = findTargets(state, playerId, 'ship', (ship) => {
     return (
-      !queuedTargets.has(`ship:${ship.id}`) &&
+      !excludedTargets.has(`ship:${ship.id}`) &&
       (!splitGroup || hexKey(ship.position) === splitGroup.targetHexKey) &&
       hasLineOfSight(attacker, ship, map)
     );
@@ -949,7 +782,7 @@ export const findPreferredTarget = (
     ? []
     : findTargets(state, playerId, 'ordnance', (item) => {
         return (
-          !queuedTargets.has(`ordnance:${item.id}`) &&
+          !excludedTargets.has(`ordnance:${item.id}`) &&
           hasLineOfSightToTarget(attacker, item, map)
         );
       });
@@ -985,7 +818,7 @@ export const hasVisibleCombatTargets = (
   playerId: PlayerId,
   map: SolarSystemMap,
 ): boolean => {
-  return getAvailableCombatAttackers(state, playerId, new Set()).some(
+  return getAvailableCombatAttackers(state, playerId).some(
     (attacker) =>
       getVisibleTargets(state, playerId, attacker, map, 'ship').length > 0 ||
       getVisibleTargets(state, playerId, attacker, map, 'ordnance').length > 0,
@@ -1015,7 +848,7 @@ export const toggleCombatAttackerSelection = (
 
   if (
     targetType === 'ship' &&
-    getReusableCombatGroup(state, playerId, planning.queuedAttacks, targetId)
+    getReusableCombatGroup(state, playerId, targetId)
   ) {
     return null;
   }
@@ -1023,7 +856,6 @@ export const toggleCombatAttackerSelection = (
   const legalAttackers = getLegalCombatAttackers(
     state,
     playerId,
-    planning.queuedAttacks,
     targetId,
     targetType,
     map,
@@ -1088,7 +920,6 @@ export const buildCurrentAttack = (
     const legalAttackers = getLegalCombatAttackers(
       state,
       playerId,
-      planning.queuedAttacks,
       targetId,
       targetType,
       map,
@@ -1110,12 +941,7 @@ export const buildCurrentAttack = (
       : null;
   }
 
-  const reusableGroup = getReusableCombatGroup(
-    state,
-    playerId,
-    planning.queuedAttacks,
-    targetId,
-  );
+  const reusableGroup = getReusableCombatGroup(state, playerId, targetId);
 
   if (reusableGroup) {
     const attackStrength = clampAttackStrength(
@@ -1136,15 +962,13 @@ export const buildCurrentAttack = (
   const legalAttackers = getLegalCombatAttackers(
     state,
     playerId,
-    planning.queuedAttacks,
     targetId,
     targetType,
     map,
   );
 
   // When no explicit attacker selection, use the currently selected ship
-  // rather than drafting every legal attacker (which would auto-fire
-  // immediately, preventing multi-ship attack queuing).
+  // rather than drafting every legal attacker.
   const attackers = resolveShipAttackers(
     legalAttackers,
     planning.combatAttackerIds,
@@ -1169,13 +993,8 @@ export const buildCurrentAttack = (
 export const countRemainingCombatAttackers = (
   state: GameState,
   playerId: PlayerId,
-  queuedAttacks: CombatAttack[],
 ): number => {
-  return getAvailableCombatAttackers(
-    state,
-    playerId,
-    getCommittedAttackers(queuedAttacks),
-  ).length;
+  return getAvailableCombatAttackers(state, playerId).length;
 };
 
 export const getAttackStrengthForSelection = (

@@ -237,4 +237,46 @@ describe('bindGameClientBrowserEvents', () => {
     dispose();
     expect(cancelAnimationFrameLike).toHaveBeenCalledTimes(1);
   });
+
+  it('does not poll requestAnimationFrame when no gamepad is connected until gamepadconnected fires', () => {
+    const requestAnimationFrameLike = vi.fn(() => 1);
+    const cancelAnimationFrameLike = vi.fn();
+    let connected = false;
+    const navigatorLike: NavigatorGamepadsLike = {
+      getGamepads: () => (connected ? [{ connected: true, buttons: [] }] : []),
+    };
+
+    const dispose = bindGameClientBrowserEvents({
+      canvas: document.getElementById('gameCanvas') as HTMLCanvasElement,
+      helpCloseBtn: document.getElementById('helpCloseBtn') as HTMLElement,
+      helpBtn: document.getElementById('helpBtn') as HTMLElement,
+      soundBtn: document.getElementById('soundBtn') as HTMLElement,
+      getKeyboardAction: vi.fn(() => createKeyboardAction()),
+      getGamepadShortcut: vi.fn(() => ({
+        directAction: createKeyboardAction(),
+      })),
+      onKeyboardAction: vi.fn(),
+      onToggleHelp: vi.fn(),
+      onToggleSound: vi.fn(),
+      onTooltipMove: vi.fn(),
+      onTooltipLeave: vi.fn(),
+      onOffline: vi.fn(),
+      onOnline: vi.fn(),
+      navigatorLike,
+      requestAnimationFrameLike,
+      cancelAnimationFrameLike,
+    });
+
+    expect(requestAnimationFrameLike).not.toHaveBeenCalled();
+
+    connected = true;
+    window.dispatchEvent(new Event('gamepadconnected'));
+    expect(requestAnimationFrameLike).toHaveBeenCalledTimes(1);
+
+    connected = false;
+    window.dispatchEvent(new Event('gamepaddisconnected'));
+    expect(cancelAnimationFrameLike).toHaveBeenCalledTimes(1);
+
+    dispose();
+  });
 });

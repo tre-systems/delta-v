@@ -6,8 +6,8 @@ import type {
   SolarSystemMap,
 } from '../../shared/types/domain';
 import { clamp } from '../../shared/util';
-import { playCancel, playConfirm, playInvalid, playSelect } from '../audio';
-import { TOAST } from '../messages/toasts';
+import { playConfirm, playInvalid, playSelect } from '../audio';
+import { TOAST } from '../messages';
 import { batch } from '../reactive';
 import {
   buildCurrentAttack,
@@ -50,7 +50,6 @@ const autoTargetNearest = (deps: CombatActionDeps): void => {
     gameState,
     deps.getPlayerId(),
     selectedId,
-    deps.planningState.queuedAttacks,
     deps.getMap(),
   );
 
@@ -88,13 +87,7 @@ const findNextAttackerWithTarget = (
         ship.lifecycle !== 'destroyed' &&
         canAttack(ship) &&
         !ship.firedThisPhase &&
-        findPreferredTarget(
-          gameState,
-          playerId,
-          ship.id,
-          deps.planningState.queuedAttacks,
-          map,
-        ) !== null,
+        findPreferredTarget(gameState, playerId, ship.id, map) !== null,
     ) ?? null
   );
 };
@@ -168,54 +161,13 @@ export const endCombatPhase = (deps: CombatActionDeps) => {
   transport.endCombat();
 };
 
-// Batch fire for AI — sends all queued attacks at once.
-export const fireAllAttacks = (deps: CombatActionDeps) => {
-  const transport = deps.getTransport();
-
-  if (!transport) return;
-  const attacks = deps.planningState.takeQueuedAttacks();
-
-  if (attacks.length === 0) {
-    playCancel();
-    sendSkipCombat(deps);
-    return;
-  }
-  playConfirm();
-  transport.submitCombat(attacks);
-};
-
-const sendSkipCombat = (deps: CombatActionDeps) => {
+export const sendSkipCombat = (deps: CombatActionDeps) => {
   const gameState = deps.getGameState();
   const transport = deps.getTransport();
 
   if (!gameState || deps.getClientState() !== 'playing_combat' || !transport)
     return;
   transport.skipCombat();
-};
-
-export { sendSkipCombat };
-
-export const queueAttack = (deps: CombatActionDeps) => {
-  const gameState = deps.getGameState();
-
-  if (!gameState || deps.getClientState() !== 'playing_combat') return;
-  const attack = buildCurrentAttack(
-    gameState,
-    deps.getPlayerId(),
-    deps.planningState,
-    deps.getMap(),
-    deps.planningState.selectedShipId,
-  );
-
-  if (!attack) {
-    return;
-  }
-
-  batch(() => {
-    deps.planningState.queueCombatAttack(attack);
-    clearCombatSelection(deps);
-  });
-  playConfirm();
 };
 
 export const beginCombatPhase = (deps: CombatActionDeps) => {

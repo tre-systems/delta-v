@@ -61,20 +61,6 @@ export const localCheckGameEnd = (deps: LocalGameFlowDeps): void => {
   );
 };
 
-export const playLocalMovementResult = (
-  deps: LocalGameFlowDeps,
-  result: MovementResult,
-  onComplete: () => void,
-): void => {
-  deps.presentMovementResult(
-    result.state,
-    result.movements,
-    result.ordnanceMovements,
-    result.events,
-    onComplete,
-  );
-};
-
 const continueIfGameActive = (
   deps: LocalGameFlowDeps,
   onContinue: () => void,
@@ -136,7 +122,6 @@ export const handleLocalResolution = (
             continueIfGameActive(deps, onContinue),
           onStateUpdateComplete: () => continueIfGameActive(deps, onContinue),
           logText: (text) => deps.logText(text),
-          deserializeState: (state) => state,
         },
         toLocalAuthoritativeUpdate(resolution, deps.getPlayerId()),
       );

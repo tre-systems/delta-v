@@ -12,7 +12,6 @@ import {
   getMatchCreatedAt,
   getMatchSeed,
 } from './archive';
-import { isMatchCoached } from './coach';
 import { GAME_DO_STORAGE_KEYS } from './storage-keys';
 
 // Persistent archive of a completed match.
@@ -119,8 +118,6 @@ const computeArchiveQuality = (input: {
   return { publicVisible: flags.length === 0, qualityFlags: flags };
 };
 
-export const archiveQualityForTest = computeArchiveQuality;
-
 const r2Key = (gameId: GameId): string => `matches/${gameId}.json`;
 export const MATCH_ARCHIVE_RETENTION_MS = 180 * 24 * 60 * 60 * 1000;
 const MATCH_ARCHIVE_PURGE_BATCH_SIZE = 128;
@@ -159,21 +156,14 @@ export const archiveCompletedMatch = async (
       // object as before, which is no worse than the pre-fix behaviour.
     }
 
-    const [
-      eventStream,
-      checkpoint,
-      matchCreatedAt,
-      matchSeed,
-      matchCoached,
-      roomConfig,
-    ] = await Promise.all([
-      getEventStream(storage, gameId),
-      getCheckpoint(storage, gameId),
-      getMatchCreatedAt(storage, gameId),
-      getMatchSeed(storage, gameId),
-      isMatchCoached(storage),
-      storage.get<RoomConfig>(GAME_DO_STORAGE_KEYS.roomConfig),
-    ]);
+    const [eventStream, checkpoint, matchCreatedAt, matchSeed, roomConfig] =
+      await Promise.all([
+        getEventStream(storage, gameId),
+        getCheckpoint(storage, gameId),
+        getMatchCreatedAt(storage, gameId),
+        getMatchSeed(storage, gameId),
+        storage.get<RoomConfig>(GAME_DO_STORAGE_KEYS.roomConfig),
+      ]);
     const officialBotMatch = hasOfficialQuickMatchBot(
       roomConfig?.players ?? [],
     );
@@ -280,7 +270,7 @@ export const archiveCompletedMatch = async (
           state.turnNumber,
           archive.createdAt,
           archive.completedAt,
-          matchCoached ? 1 : 0,
+          0,
           officialBotMatch ? 1 : 0,
           playerAUsername,
           playerBUsername,

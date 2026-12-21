@@ -12,15 +12,6 @@ import type { Renderer } from '../renderer/renderer';
 import type { Tutorial } from '../tutorial';
 import type { UIManager } from '../ui/ui';
 import {
-  setLatencyMs,
-  setOpponentDisconnectDeadlineMs,
-  setReconnectAttempts,
-  setReconnectOverlayState,
-  setScenario,
-  setTransport,
-  setWaitingScreenState,
-} from './client-context-store';
-import {
   advanceToNextAttacker,
   autoSkipCombatIfNoTargets as autoSkipCombat,
   beginCombatPhase as beginCombat,
@@ -38,11 +29,13 @@ import {
   startLocalGameFromMain,
 } from './main-session-network';
 import type { MessageHandlerDeps } from './message-handler';
-import type { ClientState } from './phase';
 import {
+  applyClientStateTransition,
+  type ClientState,
   type PhaseControllerDeps,
+  type StateTransitionDeps,
   transitionClientPhase,
-} from './phase-controller';
+} from './phase';
 import type { PlayerProfileService } from './player-profile-service';
 import {
   createReplayController,
@@ -51,10 +44,6 @@ import {
 import { createSessionApi, type SessionApi } from './session-api';
 import type { ClientSession } from './session-model';
 import type { SessionTokenService } from './session-token-service';
-import {
-  applyClientStateTransition,
-  type StateTransitionDeps,
-} from './state-transition';
 import type { TurnTimerManager } from './timer';
 import { createLocalGameTransport } from './transport';
 import type { TurnTelemetryTracker } from './turn-telemetry';
@@ -207,16 +196,16 @@ export const createMainSessionShell = (
       args.sessionTokens.getStoredPlayerToken(code),
     getReconnectAttempts: () => args.ctx.reconnectAttempts,
     setReconnectAttempts: (count) => {
-      setReconnectAttempts(args.ctx, count);
+      args.ctx.reconnectAttempts = count;
     },
     setTransport: (transport) => {
-      setTransport(args.ctx, transport);
+      args.ctx.transport = transport;
     },
     setLatencyMs: (latencyMs) => {
-      setLatencyMs(args.ctx, latencyMs);
+      args.ctx.latencyMs = latencyMs;
     },
     setReconnectOverlayState: (state) => {
-      setReconnectOverlayState(args.ctx, state);
+      args.ctx.reconnectOverlayState = state;
     },
     setState: (state) => setState(state),
     handleMessage,
@@ -232,9 +221,13 @@ export const createMainSessionShell = (
     tokens: args.sessionTokens,
     showToast: args.showToast,
     setMenuLoading: (loading, kind) => args.ui.setMenuLoading(loading, kind),
-    setWaitingScreenState: (state) => setWaitingScreenState(args.ctx, state),
+    setWaitingScreenState: (state) => {
+      args.ctx.waitingScreenState = state;
+    },
     setState: (state) => setState(state),
-    setScenario: (scenario) => setScenario(args.ctx, scenario),
+    setScenario: (scenario) => {
+      args.ctx.scenario = scenario;
+    },
     connect: (code) => connection.connect(code),
     track: args.track,
     fetchImpl: args.fetchImpl,
@@ -297,7 +290,7 @@ export const createMainSessionShell = (
     args.ctx.opponentDisconnectDeadlineMsSignal,
   );
   args.ui.overlay.bindHideOpponentDisconnected(() => {
-    setOpponentDisconnectDeadlineMs(args.ctx, null);
+    args.ctx.opponentDisconnectDeadlineMs = null;
   });
   args.ui.overlay.bindReplayControlsSignal(replayController.controlsSignal);
 
@@ -378,7 +371,6 @@ export const createMainSessionShell = (
     trackEvent: args.track,
     recordLatencySample: (latencyMs) =>
       connection.recordLatencySample(latencyMs),
-    deserializeState: (raw) => raw,
     renderer: args.renderer,
     ui: args.ui,
   };

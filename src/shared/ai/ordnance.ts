@@ -41,15 +41,14 @@ import type {
 } from '../types';
 import { maxBy, minBy } from '../util';
 import { estimateTurnsToTargetLanding } from './common';
-import { resolveAIConfig } from './config';
+import { type AIDifficulty, resolveAIConfig } from './config';
 import { buildAIDoctrineContext } from './doctrine';
 import type { PlanDecision } from './plans';
 import {
   chooseOrdnanceHoldPlan,
   chooseOrdnanceLaunchPlan,
   chooseOrdnanceRejectPlan,
-} from './plans/ordnance';
-import type { AIDifficulty } from './types';
+} from './plans/tactical';
 
 interface ScoredEnemyTarget {
   enemy: Ship;
@@ -267,10 +266,70 @@ const buildNukeLaneMapHazardKeys = (
   return keys;
 };
 
+interface BallisticTracked {
+  pos: HexCoord;
+  vel: HexVec;
+  pending: GravityEffect[];
+}
+
+const initBallisticTracked = (
+  body: Pick<
+    Ship | Ordnance,
+    'position' | 'velocity' | 'pendingGravityEffects'
+  >,
+): BallisticTracked => ({
+  pos: { ...body.position },
+  vel: { ...body.velocity },
+  pending: clonePendingEffects(body),
+});
+
+const advanceBallisticTracked = (
+  states: BallisticTracked[],
+  steps: ReturnType<typeof projectBallisticStep>[],
+): void => {
+  for (let i = 0; i < states.length; i++) {
+    states[i].pos = steps[i].to;
+    states[i].vel = steps[i].newVelocity;
+    states[i].pending = steps[i].pendingGravityEffects;
+  }
+};
+
+const nukeAssessment = (
+  overrides: Partial<{
+    hasIntercept: boolean;
+    turnsToIntercept: number;
+    blockedByFriendly: boolean;
+    blockedByOtherEnemy: boolean;
+    blockedByEnemyOrdnance: boolean;
+    blockedByMapHazard: boolean;
+  }> = {},
+) => ({
+  hasIntercept: false,
+  turnsToIntercept: Number.POSITIVE_INFINITY,
+  blockedByFriendly: false,
+  blockedByOtherEnemy: false,
+  blockedByEnemyOrdnance: false,
+  blockedByMapHazard: false,
+  ...overrides,
+});
+
+const blocksBeforeTarget = (
+  ordPath: readonly HexCoord[],
+  blockerSteps: ReturnType<typeof projectBallisticStep>[],
+  enemyIntercept: ReturnType<typeof firstSharedPathIndex>,
+): boolean =>
+  blockerSteps.some((step) => {
+    const hit = firstSharedPathIndex(ordPath, step.path);
+    if (hit === null) return false;
+    return !(
+      enemyIntercept !== null &&
+      hit.index === enemyIntercept.index &&
+      hexEqual(hit.hex, enemyIntercept.hex)
+    );
+  });
+
 /** Same stepping as `findBallisticIntercept`, plus lane risk from friendlies,
- *  other enemy ships, and enemy ordnance in flight (rulebook: nuke detonates
- *  on contact with ships, mines, torpedoes, etc. — not a clean shot at the
- *  intended target if something else occupies the ballistic hexes first).
+ *  other enemy ships, and enemy ordnance in flight.
  */
 export const assessNukeBallisticToEnemy = (
   launcher: Ship,
@@ -281,189 +340,62 @@ export const assessNukeBallisticToEnemy = (
   map: SolarSystemMap,
   mapLaneHazardKeys: ReadonlySet<HexKey>,
   turns = 5,
-): {
-  hasIntercept: boolean;
-  turnsToIntercept: number;
-  blockedByFriendly: boolean;
-  blockedByOtherEnemy: boolean;
-  blockedByEnemyOrdnance: boolean;
-  blockedByMapHazard: boolean;
-} => {
-  let ordPos: HexCoord = { ...launcher.position };
-  let ordVel: HexVec = { ...launcher.velocity };
-  let ordPending: GravityEffect[] = [];
-  let enemyPos: HexCoord = { ...enemy.position };
-  let enemyVel: HexVec = { ...enemy.velocity };
-  let enemyPending: GravityEffect[] = clonePendingEffects(enemy);
-
-  const allyStates = allyBlockers.map((ally) => ({
-    pos: { ...ally.position } as HexCoord,
-    vel: { ...ally.velocity } as HexVec,
-    pending: clonePendingEffects(ally),
-  }));
-  const otherEnemyStates = otherEnemyShips.map((s) => ({
-    pos: { ...s.position } as HexCoord,
-    vel: { ...s.velocity } as HexVec,
-    pending: clonePendingEffects(s),
-  }));
-  const enemyOrdStates = enemyOrdnanceInFlight.map((o) => ({
-    pos: { ...o.position } as HexCoord,
-    vel: { ...o.velocity } as HexVec,
-    pending: clonePendingEffects(o),
-  }));
+) => {
+  const ord: BallisticTracked = {
+    pos: { ...launcher.position },
+    vel: { ...launcher.velocity },
+    pending: [],
+  };
+  const target = initBallisticTracked(enemy);
+  const allyStates = allyBlockers.map(initBallisticTracked);
+  const otherEnemyStates = otherEnemyShips.map(initBallisticTracked);
+  const enemyOrdStates = enemyOrdnanceInFlight.map(initBallisticTracked);
 
   for (let turn = 1; turn <= turns; turn++) {
-    const ordStep = projectBallisticStep(ordPos, ordVel, ordPending, map);
-    const enemyStep = projectBallisticStep(
-      enemyPos,
-      enemyVel,
-      enemyPending,
-      map,
-    );
-    const allySteps = allyStates.map((a) =>
-      projectBallisticStep(a.pos, a.vel, a.pending, map),
-    );
+    const stepOne = (s: BallisticTracked) =>
+      projectBallisticStep(s.pos, s.vel, s.pending, map);
+    const ordStep = stepOne(ord);
+    const enemyStep = stepOne(target);
+    const allySteps = allyStates.map(stepOne);
 
     const enemyIntercept = firstSharedPathIndex(ordStep.path, enemyStep.path);
-    const ordPathKeys = new Set(ordStep.path.map((hex) => `${hex.q},${hex.r}`));
+    const ordPathKeys = new Set(ordStep.path.map((h) => `${h.q},${h.r}`));
 
-    for (const allyStep of allySteps) {
-      const crossesFriendly = allyStep.path.some((hex) =>
-        ordPathKeys.has(`${hex.q},${hex.r}`),
-      );
-      if (crossesFriendly) {
-        return {
-          hasIntercept: false,
-          turnsToIntercept: Number.POSITIVE_INFINITY,
-          blockedByFriendly: true,
-          blockedByOtherEnemy: false,
-          blockedByEnemyOrdnance: false,
-          blockedByMapHazard: false,
-        };
-      }
-    }
-
-    const otherEnemySteps = otherEnemyStates.map((s) =>
-      projectBallisticStep(s.pos, s.vel, s.pending, map),
-    );
-    for (const otherStep of otherEnemySteps) {
-      const otherEnemyIntercept = firstSharedPathIndex(
-        ordStep.path,
-        otherStep.path,
-      );
-      const crossesOtherEnemy = otherEnemyIntercept !== null;
-      if (crossesOtherEnemy) {
-        const sharesTargetIntercept =
-          enemyIntercept !== null &&
-          otherEnemyIntercept.index === enemyIntercept.index &&
-          hexEqual(otherEnemyIntercept.hex, enemyIntercept.hex);
-        if (sharesTargetIntercept) {
-          continue;
-        }
-        return {
-          hasIntercept: false,
-          turnsToIntercept: Number.POSITIVE_INFINITY,
-          blockedByFriendly: false,
-          blockedByOtherEnemy: true,
-          blockedByEnemyOrdnance: false,
-          blockedByMapHazard: false,
-        };
-      }
-    }
-
-    const enemyOrdSteps = enemyOrdStates.map((s) =>
-      projectBallisticStep(s.pos, s.vel, s.pending, map),
-    );
-    for (const ordStepBlock of enemyOrdSteps) {
-      const enemyOrdnanceIntercept = firstSharedPathIndex(
-        ordStep.path,
-        ordStepBlock.path,
-      );
-      const crossesEnemyOrd = enemyOrdnanceIntercept !== null;
-      if (crossesEnemyOrd) {
-        const sharesTargetIntercept =
-          enemyIntercept !== null &&
-          enemyOrdnanceIntercept.index === enemyIntercept.index &&
-          hexEqual(enemyOrdnanceIntercept.hex, enemyIntercept.hex);
-        if (sharesTargetIntercept) {
-          continue;
-        }
-        return {
-          hasIntercept: false,
-          turnsToIntercept: Number.POSITIVE_INFINITY,
-          blockedByFriendly: false,
-          blockedByOtherEnemy: false,
-          blockedByEnemyOrdnance: true,
-          blockedByMapHazard: false,
-        };
-      }
-    }
-
-    const laneHexesForMapHazard =
-      ordStep.path.length <= 1 ? ordStep.path : ordStep.path.slice(1);
     if (
-      laneHexesForMapHazard.some((hex) => mapLaneHazardKeys.has(hexKey(hex)))
+      allySteps.some((s) =>
+        s.path.some((h) => ordPathKeys.has(`${h.q},${h.r}`)),
+      )
     ) {
-      return {
-        hasIntercept: false,
-        turnsToIntercept: Number.POSITIVE_INFINITY,
-        blockedByFriendly: false,
-        blockedByOtherEnemy: false,
-        blockedByEnemyOrdnance: false,
-        blockedByMapHazard: true,
-      };
+      return nukeAssessment({ blockedByFriendly: true });
     }
 
-    const intersectsEnemy = enemyIntercept !== null;
-
-    if (intersectsEnemy) {
-      return {
-        hasIntercept: true,
-        turnsToIntercept: turn,
-        blockedByFriendly: false,
-        blockedByOtherEnemy: false,
-        blockedByEnemyOrdnance: false,
-        blockedByMapHazard: false,
-      };
+    const otherEnemySteps = otherEnemyStates.map(stepOne);
+    if (blocksBeforeTarget(ordStep.path, otherEnemySteps, enemyIntercept)) {
+      return nukeAssessment({ blockedByOtherEnemy: true });
     }
 
-    ordPos = ordStep.to;
-    ordVel = ordStep.newVelocity;
-    ordPending = ordStep.pendingGravityEffects;
-    enemyPos = enemyStep.to;
-    enemyVel = enemyStep.newVelocity;
-    enemyPending = enemyStep.pendingGravityEffects;
-    for (let i = 0; i < allyStates.length; i++) {
-      const step = allySteps[i];
-      const st = allyStates[i];
-      st.pos = step.to;
-      st.vel = step.newVelocity;
-      st.pending = step.pendingGravityEffects;
+    const enemyOrdSteps = enemyOrdStates.map(stepOne);
+    if (blocksBeforeTarget(ordStep.path, enemyOrdSteps, enemyIntercept)) {
+      return nukeAssessment({ blockedByEnemyOrdnance: true });
     }
-    for (let i = 0; i < otherEnemyStates.length; i++) {
-      const step = otherEnemySteps[i];
-      const st = otherEnemyStates[i];
-      st.pos = step.to;
-      st.vel = step.newVelocity;
-      st.pending = step.pendingGravityEffects;
+
+    const laneHexes =
+      ordStep.path.length <= 1 ? ordStep.path : ordStep.path.slice(1);
+    if (laneHexes.some((hex) => mapLaneHazardKeys.has(hexKey(hex)))) {
+      return nukeAssessment({ blockedByMapHazard: true });
     }
-    for (let i = 0; i < enemyOrdStates.length; i++) {
-      const step = enemyOrdSteps[i];
-      const st = enemyOrdStates[i];
-      st.pos = step.to;
-      st.vel = step.newVelocity;
-      st.pending = step.pendingGravityEffects;
+
+    if (enemyIntercept !== null) {
+      return nukeAssessment({ hasIntercept: true, turnsToIntercept: turn });
     }
+
+    advanceBallisticTracked([ord, target], [ordStep, enemyStep]);
+    advanceBallisticTracked(allyStates, allySteps);
+    advanceBallisticTracked(otherEnemyStates, otherEnemySteps);
+    advanceBallisticTracked(enemyOrdStates, enemyOrdSteps);
   }
 
-  return {
-    hasIntercept: false,
-    turnsToIntercept: Number.POSITIVE_INFINITY,
-    blockedByFriendly: false,
-    blockedByOtherEnemy: false,
-    blockedByEnemyOrdnance: false,
-    blockedByMapHazard: false,
-  };
+  return nukeAssessment();
 };
 
 const groupedAntiNukeVolleyDestroyProbability = (

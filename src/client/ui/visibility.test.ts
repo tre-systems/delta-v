@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { beforeEach, describe, expect, it } from 'vitest';
 
-import { applyUIVisibility } from './visibility';
+import { applyUIVisibility } from './screens';
 
 const installFixture = () => {
   document.body.innerHTML = `

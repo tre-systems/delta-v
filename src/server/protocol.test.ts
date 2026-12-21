@@ -6,7 +6,6 @@ import {
   generatePlayerToken,
   generateRoomCode,
   isValidPlayerToken,
-  normalizeScenarioKey,
   parseCreatePayload,
   parseInitPayload,
   resolveSeatAssignment,
@@ -65,26 +64,6 @@ describe('isValidPlayerToken', () => {
   it('rejects strings with invalid characters', () => {
     expect(isValidPlayerToken(`${'A'.repeat(31)}!`)).toBe(false);
     expect(isValidPlayerToken(`${'A'.repeat(31)} `)).toBe(false);
-  });
-});
-
-describe('normalizeScenarioKey', () => {
-  const keys = ['biplanetary', 'duel', 'escape'] as const;
-
-  it('returns known scenarios as-is', () => {
-    expect(normalizeScenarioKey('duel', keys)).toBe('duel');
-    expect(normalizeScenarioKey('escape', keys)).toBe('escape');
-  });
-
-  it('falls back to biplanetary for unknown scenarios', () => {
-    expect(normalizeScenarioKey('bogus', keys)).toBe('biplanetary');
-  });
-
-  it('falls back to biplanetary for non-string values', () => {
-    expect(normalizeScenarioKey(null, keys)).toBe('biplanetary');
-    expect(normalizeScenarioKey(undefined, keys)).toBe('biplanetary');
-    expect(normalizeScenarioKey(42, keys)).toBe('biplanetary');
-    expect(normalizeScenarioKey({}, keys)).toBe('biplanetary');
   });
 });
 

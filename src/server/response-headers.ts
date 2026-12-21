@@ -11,11 +11,10 @@ const buildConnectSrc = (request: Request): string => {
 export const buildContentSecurityPolicy = (request: Request): string =>
   [
     "default-src 'self'",
-    // The three static pages contain small, fixed inline boot scripts. Exact
-    // hashes preserve those scripts without granting every injected inline
-    // script/event handler permission to execute. Keep in sync with
-    // static/_headers and recalculate when one of those blocks changes.
-    "script-src 'self' 'sha256-7sYbyU0oFZ+vKvThIJEE2hoVADu43/hbaI51QZmwk9w=' 'sha256-exWhJQ1fybZXsDnEiJEoEzengAWD16d46nJWk6oqAZg=' 'sha256-SFPxWtEMa/gXgiPgsNP9wGSagwHfYNg6IpyRQwTaPjA=' https://static.cloudflareinsights.com",
+    // static/index.html carries one fixed inline boot script; secondary pages
+    // load bundled ES modules. Keep in sync with static/_headers and
+    // recalculate if static/index.html's inline script changes.
+    "script-src 'self' 'sha256-7sYbyU0oFZ+vKvThIJEE2hoVADu43/hbaI51QZmwk9w=' https://static.cloudflareinsights.com",
     "style-src 'self' 'unsafe-inline'",
     "font-src 'self'",
     `connect-src ${buildConnectSrc(request)} https://cloudflareinsights.com`,
@@ -26,9 +25,6 @@ export const buildContentSecurityPolicy = (request: Request): string =>
   ].join('; ');
 
 const PUBLIC_CORS_PATH_PATTERNS = [
-  /^\/\.well-known\/oauth-authorization-server$/,
-  /^\/\.well-known\/oauth-protected-resource(?:\/mcp)?$/,
-  /^\/\.well-known\/agent\.json$/,
   /^\/api\/leaderboard$/,
   /^\/api\/leaderboard\/me$/,
   /^\/api\/matches$/,

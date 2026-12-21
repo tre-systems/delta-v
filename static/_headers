@@ -4,10 +4,9 @@
 #
 # Docs: https://developers.cloudflare.com/workers/static-assets/headers/
 #
-# The three HTML entry points each carry one fixed inline script. Their exact
-# SHA-256 hashes allow only those blocks; arbitrary inline scripts and event
-# handlers remain blocked. Recalculate the matching hash whenever a block
-# changes, and keep this policy aligned with src/server/response-headers.ts.
+# static/index.html carries one fixed inline boot script; secondary pages
+# load bundled ES modules. Recalculate the hash whenever that block changes
+# and keep this policy aligned with src/server/response-headers.ts.
 
 /*
   X-Frame-Options: DENY
@@ -15,17 +14,24 @@
   Strict-Transport-Security: max-age=31536000; includeSubDomains; preload
   Referrer-Policy: strict-origin-when-cross-origin
   Permissions-Policy: geolocation=(), microphone=(), camera=()
-  Content-Security-Policy: default-src 'self'; script-src 'self' 'sha256-7sYbyU0oFZ+vKvThIJEE2hoVADu43/hbaI51QZmwk9w=' 'sha256-exWhJQ1fybZXsDnEiJEoEzengAWD16d46nJWk6oqAZg=' 'sha256-SFPxWtEMa/gXgiPgsNP9wGSagwHfYNg6IpyRQwTaPjA=' https://static.cloudflareinsights.com; style-src 'self' 'unsafe-inline'; font-src 'self'; connect-src 'self' https://delta-v.tre.systems wss://delta-v.tre.systems ws://delta-v.tre.systems https://cloudflareinsights.com; img-src 'self' data:; base-uri 'self'; frame-ancestors 'none'; form-action 'self'
+  Content-Security-Policy: default-src 'self'; script-src 'self' 'sha256-7sYbyU0oFZ+vKvThIJEE2hoVADu43/hbaI51QZmwk9w=' https://static.cloudflareinsights.com; style-src 'self' 'unsafe-inline'; font-src 'self'; connect-src 'self' https://delta-v.tre.systems wss://delta-v.tre.systems ws://delta-v.tre.systems https://cloudflareinsights.com; img-src 'self' data:; base-uri 'self'; frame-ancestors 'none'; form-action 'self'
 
-# Each build stamps `index.html` with `?v=<contenthash>` for the JS/CSS
-# bundles (see scripts/bundle-style-css.mjs). The hash changes with the
-# bytes, so the request URL itself acts as the cache key — `immutable`
-# tells browsers never to revalidate the asset they already hold. New
-# builds publish a different query and bypass the old cache entry.
+# Each build stamps HTML pages with `?v=<contenthash>` for JS/CSS bundles
+# (see scripts/bundle-style-css.mjs). New builds publish a different query
+# and bypass the old cache entry.
 /client.js
   Cache-Control: public, max-age=31536000, immutable
 
+/matches.js
+  Cache-Control: public, max-age=31536000, immutable
+
+/leaderboard.js
+  Cache-Control: public, max-age=31536000, immutable
+
 /style.css
+  Cache-Control: public, max-age=31536000, immutable
+
+/pages.css
   Cache-Control: public, max-age=31536000, immutable
 
 /fonts/*

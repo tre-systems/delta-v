@@ -1,4 +1,4 @@
-import type { AIDifficulty } from '../../shared/ai/types';
+import type { AIDifficulty } from '../../shared/ai';
 import type { UIEvent } from '../ui/events';
 import type { GameCommand } from './commands';
 
@@ -73,12 +73,8 @@ export const resolveUIEventPlan = (event: UIEvent): UIEventPlan => {
       return { kind: 'command', command: { type: 'skipOrdnance' } };
     case 'skipOrdnanceShip':
       return { kind: 'command', command: { type: 'skipOrdnanceShip' } };
-    case 'confirmOrdnance':
-      return { kind: 'command', command: { type: 'confirmOrdnance' } };
     case 'attack':
       return { kind: 'command', command: { type: 'confirmSingleAttack' } };
-    case 'fireAll':
-      return { kind: 'command', command: { type: 'fireAllAttacks' } };
     case 'skipCombat':
       return { kind: 'command', command: { type: 'endCombat' } };
     case 'skipLogistics':

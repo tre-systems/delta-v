@@ -6,10 +6,6 @@ routes = [
   { pattern = "delta-v.tre.systems", custom_domain = true }
 ]
 
-[[analytics_engine_datasets]]
-binding = "APP_USAGE"
-dataset = "app_usage"
-
 [build]
 command = "node esbuild.client.mjs"
 
@@ -22,9 +18,7 @@ not_found_handling = "404-page"
 [durable_objects]
 bindings = [
   { name = "GAME", class_name = "GameDO" },
-  { name = "MATCHMAKER", class_name = "MatchmakerDO" },
-  { name = "LIVE_REGISTRY", class_name = "LiveRegistryDO" },
-  { name = "OAUTH", class_name = "OAuthDO" }
+  { name = "MATCHMAKER", class_name = "MatchmakerDO" }
 ]
 
 [[d1_databases]]
@@ -56,11 +50,6 @@ simple = { limit = 40, period = 60 }
 name = "MCP_RATE_LIMITER"
 namespace_id = "1004"
 simple = { limit = 20, period = 60 }
-
-[[ratelimits]]
-name = "OAUTH_RATE_LIMITER"
-namespace_id = "1005"
-simple = { limit = 30, period = 60 }
 
 [triggers]
 # Daily retention purge for `events` rows and expired archived matches.
@@ -102,3 +91,7 @@ new_classes = ["LiveRegistryDO"]
 [[migrations]]
 tag = "v4"
 new_sqlite_classes = ["OAuthDO"]
+
+[[migrations]]
+tag = "v5"
+deleted_classes = ["LiveRegistryDO", "OAuthDO"]

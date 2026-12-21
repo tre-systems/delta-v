@@ -6,7 +6,7 @@ import {
   issueAgentToken,
   isValidAgentPlayerKey,
   verifyAgentToken,
-} from './agent-token';
+} from './tokens';
 
 const SECRET = 'agent-token-test-secret-16-chars-long';
 

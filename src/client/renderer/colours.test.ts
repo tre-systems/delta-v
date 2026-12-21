@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { isOwnShipForViewer, viewerSideFor } from './colours';
+import { isOwnShipForViewer, viewerSideFor } from './draw';
 
 describe('viewerSideFor', () => {
   it('maps own vs enemy when the viewer is one of the players', () => {

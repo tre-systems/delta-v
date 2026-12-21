@@ -15,6 +15,12 @@ import type {
   SolarSystemMap,
 } from '../../shared/types/domain';
 import {
+  minScreenScale,
+  scaledFont,
+  screenDash,
+  screenLineWidth,
+} from './draw';
+import {
   buildAsteroidDebrisView,
   buildBaseMarkerView,
   buildBodyView,
@@ -22,9 +28,7 @@ import {
   buildLandingObjectiveView,
   buildMapBorderView,
 } from './map';
-import { scaledFont } from './text';
 import { buildDetectionRangeViews } from './vectors';
-import { minScreenScale, screenDash, screenLineWidth } from './visibility';
 export interface Star {
   x: number;
   y: number;

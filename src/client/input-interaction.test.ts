@@ -1,13 +1,13 @@
 import { describe, expect, it, vi } from 'vitest';
 
 import type { SolarSystemMap } from '../shared/types/domain';
-import { createMinimapLayout, projectWorldToMinimap } from './game/minimap';
 import {
   createPointerInteractionManager,
   getPinchDistance,
   getWheelZoomFactor,
   resolveMinimapCameraTarget,
-} from './input-interaction';
+} from './input';
+import { createMinimapLayout, projectWorldToMinimap } from './renderer/minimap';
 
 const createCamera = () => {
   return {

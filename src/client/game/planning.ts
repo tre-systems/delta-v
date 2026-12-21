@@ -1,5 +1,5 @@
 import type { HexCoord } from '../../shared/hex';
-import type { CombatAttack, OrdnanceLaunch } from '../../shared/types/domain';
+import type { OrdnanceLaunch } from '../../shared/types/domain';
 import type { Signal } from '../reactive';
 import { signal } from '../reactive';
 import type { CombatTargetPlan } from './combat';
@@ -24,7 +24,6 @@ interface AstrogationPlanningState {
 }
 
 interface OrdnancePlanningState {
-  torpedoAimingActive: boolean;
   torpedoAccel: number | null;
   torpedoAccelSteps: 1 | 2 | null;
   queuedOrdnanceLaunches: OrdnanceLaunch[];
@@ -36,7 +35,6 @@ interface CombatPlanningState {
   combatTargetType: CombatTargetType;
   combatAttackerIds: string[];
   combatAttackStrength: number | null;
-  queuedAttacks: CombatAttack[];
 }
 
 const createSelectionState = (): PlanningSelectionState => ({
@@ -55,7 +53,6 @@ const createAstrogationPlanningState = (): AstrogationPlanningState => ({
 });
 
 const createOrdnancePlanningState = (): OrdnancePlanningState => ({
-  torpedoAimingActive: false,
   torpedoAccel: null,
   torpedoAccelSteps: null,
   queuedOrdnanceLaunches: [],
@@ -67,7 +64,6 @@ const createCombatPlanningState = (): CombatPlanningState => ({
   combatTargetType: null,
   combatAttackerIds: [],
   combatAttackStrength: null,
-  queuedAttacks: [],
 });
 
 export interface PlanningState {
@@ -91,9 +87,6 @@ export interface PlanningState {
   // shipId -> { hexKey: true to ignore }
   weakGravityChoices: Map<string, Record<string, boolean>>;
 
-  // torpedo aiming mode (direction picker active)
-  torpedoAimingActive: boolean;
-
   // direction for torpedo launch boost
   torpedoAccel: number | null;
   torpedoAccelSteps: 1 | 2 | null;
@@ -103,9 +96,6 @@ export interface PlanningState {
   combatTargetType: CombatTargetType;
   combatAttackerIds: string[];
   combatAttackStrength: number | null;
-
-  // multi-target: attacks queued before sending
-  queuedAttacks: CombatAttack[];
 
   // ships explicitly acknowledged during astrogation (burn set or skipped)
   acknowledgedShips: Set<string>;
@@ -142,7 +132,6 @@ export type AstrogationPlanningView = Pick<
 
 export type OrdnancePlanningView = Pick<
   PlanningState,
-  | 'torpedoAimingActive'
   | 'torpedoAccel'
   | 'torpedoAccelSteps'
   | 'queuedOrdnanceLaunches'
@@ -155,16 +144,12 @@ export type CombatPlanningView = Pick<
   | 'combatTargetType'
   | 'combatAttackerIds'
   | 'combatAttackStrength'
-  | 'queuedAttacks'
 >;
 
 export type AstrogationPlanningSnapshot = ShipSelectionView &
   AstrogationPlanningView;
 export type OrdnancePlanningSnapshot = ShipSelectionView &
-  Pick<
-    OrdnancePlanningView,
-    'torpedoAimingActive' | 'torpedoAccel' | 'torpedoAccelSteps'
-  >;
+  Pick<OrdnancePlanningView, 'torpedoAccel' | 'torpedoAccelSteps'>;
 export type CombatPlanningSnapshot = Pick<ShipSelectionView, 'selectedShipId'> &
   CombatPlanningView;
 export type HudPlanningSnapshot = Pick<
@@ -174,15 +159,9 @@ export type HudPlanningSnapshot = Pick<
   AstrogationPlanningView &
   Pick<
     OrdnancePlanningView,
-    | 'torpedoAimingActive'
-    | 'torpedoAccelSteps'
-    | 'queuedOrdnanceLaunches'
-    | 'acknowledgedOrdnanceShips'
+    'torpedoAccelSteps' | 'queuedOrdnanceLaunches' | 'acknowledgedOrdnanceShips'
   > &
-  Pick<
-    CombatPlanningView,
-    'queuedAttacks' | 'combatTargetId' | 'combatTargetType'
-  > &
+  Pick<CombatPlanningView, 'combatTargetId' | 'combatTargetType'> &
   Partial<
     Pick<CombatPlanningView, 'combatAttackerIds' | 'combatAttackStrength'>
   >;
@@ -196,12 +175,9 @@ export type KeyboardPlanningSnapshot = Pick<
   > &
   Pick<
     OrdnancePlanningView,
-    | 'torpedoAimingActive'
-    | 'torpedoAccel'
-    | 'torpedoAccelSteps'
-    | 'acknowledgedOrdnanceShips'
+    'torpedoAccel' | 'torpedoAccelSteps' | 'acknowledgedOrdnanceShips'
   > &
-  Pick<CombatPlanningView, 'combatTargetId' | 'queuedAttacks'>;
+  Pick<CombatPlanningView, 'combatTargetId'>;
 export type InteractivePlanningSnapshot = PlanningSelectionView &
   AstrogationPlanningView &
   OrdnancePlanningView &
@@ -237,11 +213,7 @@ export interface PlanningStore extends PlanningState {
   ) => void;
   clearCombatSelectionState: () => void;
   resetCombatPlanning: () => void;
-  queueCombatAttack: (attack: CombatAttack) => number;
-  popQueuedAttack: () => number;
-  takeQueuedAttacks: () => CombatAttack[];
   setCombatAttackStrength: (strength: number | null) => void;
-  setTorpedoAimingActive: (active: boolean) => void;
   setTorpedoAcceleration: (
     direction: number | null,
     steps: 1 | 2 | null,
@@ -283,7 +255,6 @@ export type OrdnancePlanningStore = OrdnancePlanningView &
   Pick<
     PlanningStore,
     | 'enterPhase'
-    | 'setTorpedoAimingActive'
     | 'setTorpedoAcceleration'
     | 'clearTorpedoAcceleration'
     | 'queueOrdnanceLaunch'
@@ -299,9 +270,6 @@ export type CombatPlanningStore = CombatPlanningView &
     | 'applyCombatPlanUpdate'
     | 'clearCombatSelectionState'
     | 'resetCombatPlanning'
-    | 'queueCombatAttack'
-    | 'popQueuedAttack'
-    | 'takeQueuedAttacks'
     | 'setCombatAttackStrength'
   >;
 
@@ -485,33 +453,8 @@ export const createPlanningStore = (): PlanningStore => {
       resetCombatState();
       notifyPlanningChanged();
     },
-    queueCombatAttack: (attack: CombatAttack): number => {
-      planningStore.queuedAttacks.push(attack);
-      notifyPlanningChanged();
-      return planningStore.queuedAttacks.length;
-    },
-    popQueuedAttack: (): number => {
-      planningStore.queuedAttacks.pop();
-      notifyPlanningChanged();
-      return planningStore.queuedAttacks.length;
-    },
-    takeQueuedAttacks: (): CombatAttack[] => {
-      const attacks = [...planningStore.queuedAttacks];
-      planningStore.queuedAttacks = [];
-      notifyPlanningChanged();
-      return attacks;
-    },
     setCombatAttackStrength: (strength: number | null): void => {
       planningStore.combatAttackStrength = strength;
-      notifyPlanningChanged();
-    },
-    setTorpedoAimingActive: (active: boolean): void => {
-      planningStore.torpedoAimingActive = active;
-
-      if (!active) {
-        planningStore.torpedoAccel = null;
-        planningStore.torpedoAccelSteps = null;
-      }
       notifyPlanningChanged();
     },
     setTorpedoAcceleration: (
@@ -523,7 +466,6 @@ export const createPlanningStore = (): PlanningStore => {
       notifyPlanningChanged();
     },
     clearTorpedoAcceleration: (): void => {
-      planningStore.torpedoAimingActive = false;
       planningStore.torpedoAccel = null;
       planningStore.torpedoAccelSteps = null;
       notifyPlanningChanged();

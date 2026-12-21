@@ -14,12 +14,9 @@ import {
   describeShip,
 } from './describe';
 import { buildLegalActionInfo } from './legal-actions';
-import { renderSpatialGrid } from './spatial-grid';
-import { buildTacticalFeatures } from './tactical';
 import type {
   AgentReadyInfo,
   AgentTurnInput,
-  CoachDirective,
   LastTurnAutoPlayed,
 } from './types';
 
@@ -31,19 +28,11 @@ export const buildStateSummary = (
   playerId: PlayerId,
   candidates: C2S[],
   map: SolarSystemMap,
-  coachDirective?: CoachDirective,
 ): string => {
   const lines: string[] = [];
   const bodies = map.bodies;
   const player = state.players[playerId];
   const opponentId = playerId === 0 ? 1 : 0;
-
-  if (coachDirective) {
-    lines.push(
-      `COACH DIRECTIVE (turn ${coachDirective.turnReceived}): ${coachDirective.text}`,
-    );
-    lines.push('');
-  }
 
   lines.push(`Turn ${state.turnNumber}, Phase: ${state.phase}`);
   lines.push(
@@ -134,19 +123,9 @@ export interface BuildObservationOptions {
   includeSummary?: boolean;
   // Omit the structured legal-action info for the same reason.
   includeLegalActionInfo?: boolean;
-  // --- Observation v2 opt-ins (default off; adding them costs tokens) ---
-  // Derived tactical features: distances, fuel advantage, threat axis, etc.
-  includeTactical?: boolean;
-  // ASCII hex grid visualisation of the current state from playerId's view.
-  // Fog-of-war compliant — undetected enemies are omitted.
-  includeSpatialGrid?: boolean;
   // Enriched candidate list with human-readable label, rationale, and a
   // crude risk tag per candidate.
   includeCandidateLabels?: boolean;
-  // Mid-game coach directive loaded by the surface (GAME DO for remote
-  // MCP, bridge for local) before calling the builder. The builder itself
-  // is pure — it does not read server-side storage.
-  coachDirective?: CoachDirective;
 }
 
 // Canonical agent observation builder. Both the bridge and the MCP server
@@ -173,27 +152,14 @@ export const buildObservation = (
       : {}),
     ...(options.agentReady ? { agentReady: options.agentReady } : {}),
     summary: includeSummary
-      ? buildStateSummary(
-          state,
-          playerId,
-          candidates,
-          map,
-          options.coachDirective,
-        )
+      ? buildStateSummary(state, playerId, candidates, map)
       : undefined,
     legalActionInfo: includeLegalActionInfo
       ? buildLegalActionInfo(state, playerId)
       : undefined,
-    tactical: options.includeTactical
-      ? buildTacticalFeatures(state, playerId, map)
-      : undefined,
-    spatialGrid: options.includeSpatialGrid
-      ? renderSpatialGrid(state, playerId, map)
-      : undefined,
     labeledCandidates: options.includeCandidateLabels
       ? labelCandidates(candidates, state, playerId, map)
       : undefined,
-    coachDirective: options.coachDirective,
   };
 };
 

@@ -10,7 +10,7 @@ import type {
   ShipMovement,
   SolarSystemMap,
 } from '../../shared/types/domain';
-import { deriveLandingLogEntries } from './landings';
+import { deriveLandingLogEntries } from './presentation';
 
 const createShip = (overrides: Partial<Ship> = {}): Ship => ({
   id: asShipId('ship-0'),

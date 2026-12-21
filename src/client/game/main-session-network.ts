@@ -7,7 +7,6 @@ import type { S2C } from '../../shared/types/protocol';
 import type { Renderer } from '../renderer/renderer';
 import type { ScenarioBriefingCopyOverride } from '../ui/scenario-briefing-view';
 import type { UIManager } from '../ui/ui';
-import { setScenario, setWaitingScreenState } from './client-context-store';
 import type { ConnectionManager } from './connection';
 import type { HudController } from './hud-controller';
 import type { StoredLocalGameSession } from './local-session-store';
@@ -186,7 +185,9 @@ export const beginSpectateGameFromMain = (
       replaceRoute: replaceMainRoute,
       buildGameRoute,
       connect: (gameCode) => deps.connection.connect(gameCode),
-      setWaitingScreenState: (state) => setWaitingScreenState(deps.ctx, state),
+      setWaitingScreenState: (state) => {
+        deps.ctx.waitingScreenState = state;
+      },
       setState: deps.setState,
     },
     code,
@@ -207,7 +208,9 @@ export const beginArchivedReplayFromMain = (
     resetTurnTelemetry: () => deps.turnTelemetry.reset(),
     replaceRoute: replaceMainRoute,
     buildGameRoute,
-    setWaitingScreenState: (state) => setWaitingScreenState(deps.ctx, state),
+    setWaitingScreenState: (state) => {
+      deps.ctx.waitingScreenState = state;
+    },
     setState: deps.setState,
     fetchArchivedReplay: (gameCode, gameId, signal) =>
       deps.sessionApi.fetchArchivedReplay(gameCode, gameId, signal),
@@ -230,7 +233,9 @@ export const beginArchivedReplayFromMain = (
         setState: deps.setState,
       });
     },
-    setScenario: (scenario) => setScenario(deps.ctx, scenario),
+    setScenario: (scenario) => {
+      deps.ctx.scenario = scenario;
+    },
   };
   void (async () => {
     try {
@@ -258,7 +263,9 @@ export const beginJoinGameFromMain = (
     replaceRoute: replaceMainRoute,
     buildGameRoute,
     connect: (gameCode) => deps.connection.connect(gameCode),
-    setWaitingScreenState: (state) => setWaitingScreenState(deps.ctx, state),
+    setWaitingScreenState: (state) => {
+      deps.ctx.waitingScreenState = state;
+    },
     setState: deps.setState,
     getStoredPlayerToken: (gameCode) =>
       deps.sessionTokens.getStoredPlayerToken(gameCode),
@@ -277,8 +284,9 @@ export const beginJoinGameFromMain = (
           replaceRoute: replaceMainRoute,
           buildGameRoute,
           connect: (nextGameCode) => deps.connection.connect(nextGameCode),
-          setWaitingScreenState: (state) =>
-            setWaitingScreenState(deps.ctx, state),
+          setWaitingScreenState: (state) => {
+            deps.ctx.waitingScreenState = state;
+          },
           setState: deps.setState,
         },
         gameCode,

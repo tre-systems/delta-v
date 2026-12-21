@@ -44,6 +44,14 @@ export const hasOfficialQuickMatchBot = (
 ): boolean =>
   players.some((player) => isOfficialQuickMatchBotPlayerKey(player.playerKey));
 
+export type PlayerKeyRole = 'human' | 'agent' | 'official_bot';
+
+export const playerKeyRole = (playerKey: string): PlayerKeyRole => {
+  if (isOfficialQuickMatchBotPlayerKey(playerKey)) return 'official_bot';
+  if (playerKey.startsWith('agent_')) return 'agent';
+  return 'human';
+};
+
 const PLAYER_KEY_PATTERN = /^[A-Za-z0-9_-]{8,64}$/;
 const USERNAME_PATTERN = /^[A-Za-z0-9 _-]{2,20}$/;
 

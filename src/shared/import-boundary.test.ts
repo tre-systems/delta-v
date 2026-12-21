@@ -182,4 +182,57 @@ describe('import boundaries', () => {
       ].join('\n'),
     ).toEqual([]);
   });
+
+  it('client/ never assigns innerHTML outside dom.ts', () => {
+    const violations: string[] = [];
+    for (const filePath of collectSourceFiles(CLIENT_ROOT)) {
+      const rel = relative(CLIENT_ROOT, filePath);
+      if (rel === 'dom.ts') continue;
+      const source = readFileSync(filePath, 'utf8')
+        .replace(/\/\/.*$/gm, '')
+        .replace(/\/\*[\s\S]*?\*\//g, '');
+      if (/\.innerHTML\s*=/.test(source)) {
+        violations.push(rel);
+      }
+    }
+    expect(
+      violations,
+      'Direct innerHTML assignment outside src/client/dom.ts — use setTrustedHTML(), clearHTML(), or el().',
+    ).toEqual([]);
+  });
+
+  it('shared/engine/ never calls Math.random directly', () => {
+    const violations: string[] = [];
+    for (const filePath of collectSourceFiles(ENGINE_ROOT)) {
+      const rel = relative(ENGINE_ROOT, filePath);
+      const lines = readFileSync(filePath, 'utf8').split('\n');
+      for (let i = 0; i < lines.length; i++) {
+        const line = lines[i].replace(/\/\/.*$/, '');
+        if (/Math\.random/.test(line) && !/=\s*Math\.random\b/.test(line)) {
+          violations.push(`${rel}:${i + 1}`);
+        }
+      }
+    }
+    expect(
+      violations,
+      'Math.random found in src/shared/engine/ — pass injected rng instead.',
+    ).toEqual([]);
+  });
+
+  it('shared/ never calls console.log/warn/error', () => {
+    const violations: string[] = [];
+    for (const filePath of collectSourceFiles(SHARED_ROOT)) {
+      const rel = relative(SHARED_ROOT, filePath);
+      const source = readFileSync(filePath, 'utf8')
+        .replace(/\/\/.*$/gm, '')
+        .replace(/\/\*[\s\S]*?\*\//g, '');
+      if (/\bconsole\.(log|warn|error)\b/.test(source)) {
+        violations.push(rel);
+      }
+    }
+    expect(
+      violations,
+      'console.log/warn/error found in src/shared/ — keep shared layer side-effect free.',
+    ).toEqual([]);
+  });
 });

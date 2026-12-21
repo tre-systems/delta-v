@@ -1,33 +1,35 @@
-// Generic HMAC-signed token helpers used by both agent-token (long-lived
-// agent identity) and match-token (per-match credential bag).
-//
-// Format:  <base64url(payload)>.<base64url(signature)>
-// Signature is HMAC-SHA-256 over the payload string with the env secret.
-// Constant-time compare is built into Web Crypto's verify(), so we use that
-// rather than rolling our own.
-//
-// Why custom rather than JWT? JWT pulls in the `alg` field complexity we
-// don't need (alg=none attacks, key-id confusion, etc.). A two-segment
-// payload.signature with one fixed algorithm is the smallest correct thing.
+// HMAC-signed token helpers (agentToken & matchToken) and signing secret resolution.
+// Format: <base64url(payload)>.<base64url(HMAC-SHA256 signature)>.
+
+import { fromBase64Url, sha256Hex, toBase64Url } from '../crypto';
+import type { Env } from '../env';
 
 const encoder = new TextEncoder();
 
-const toBase64Url = (bytes: Uint8Array): string => {
-  let bin = '';
-  for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
-  return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+// --- Signing secret resolution ---
+
+const DEV_SECRET =
+  'delta-v-dev-only-agent-token-secret-do-not-use-in-production';
+
+export class MissingAgentTokenSecretError extends Error {
+  constructor() {
+    super(
+      'AGENT_TOKEN_SECRET is not set. Configure it via `wrangler secret put AGENT_TOKEN_SECRET` for production, or set DEV_MODE=1 for local dev.',
+    );
+    this.name = 'MissingAgentTokenSecretError';
+  }
+}
+
+export const isAgentTokenSecretSet = (env: Env): boolean =>
+  Boolean(env.AGENT_TOKEN_SECRET && env.AGENT_TOKEN_SECRET.length >= 16);
+
+export const resolveAgentTokenSecret = (env: Env): string => {
+  if (isAgentTokenSecretSet(env)) return env.AGENT_TOKEN_SECRET as string;
+  if (env.DEV_MODE === '1') return DEV_SECRET;
+  throw new MissingAgentTokenSecretError();
 };
 
-const fromBase64Url = (raw: string): Uint8Array => {
-  const padded = raw
-    .replace(/-/g, '+')
-    .replace(/_/g, '/')
-    .padEnd(Math.ceil(raw.length / 4) * 4, '=');
-  const bin = atob(padded);
-  const out = new Uint8Array(bin.length);
-  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
-  return out;
-};
+// --- Generic HMAC token primitives ---
 
 const importKey = async (secret: string): Promise<CryptoKey> =>
   crypto.subtle.importKey(
@@ -39,11 +41,7 @@ const importKey = async (secret: string): Promise<CryptoKey> =>
   );
 
 export interface SignedTokenPayload {
-  // Discriminator so an agent-token can never be mistaken for a match-token
-  // (or vice versa) even if both are HMAC-signed by the same secret.
   kind: string;
-  // Issued-at and expires-at, both in milliseconds since epoch. Verified
-  // automatically.
   iat: number;
   exp: number;
 }
@@ -51,7 +49,6 @@ export interface SignedTokenPayload {
 export interface SignTokenOptions {
   secret: string;
   ttlMs: number;
-  // Caller-supplied payload merged with iat/exp before signing.
   payload: Omit<SignedTokenPayload, 'iat' | 'exp'> & Record<string, unknown>;
   now?: number;
 }
@@ -105,9 +102,6 @@ export const verifyToken = async <T extends SignedTokenPayload>(
   }
 
   const key = await importKey(opts.secret);
-  // Cast to BufferSource — TS infers ArrayBufferLike from Uint8Array but
-  // crypto.subtle.verify wants ArrayBuffer; in Workers/V8 the underlying
-  // buffer is always ArrayBuffer, never SharedArrayBuffer.
   const valid = await crypto.subtle.verify(
     'HMAC',
     key,
@@ -134,3 +128,111 @@ export const verifyToken = async <T extends SignedTokenPayload>(
 
   return { ok: true, payload: parsed };
 };
+
+// --- Agent identity token (24h default) ---
+
+export const AGENT_TOKEN_KIND = 'delta-v.agent.v1';
+export const AGENT_TOKEN_DEFAULT_TTL_MS = 24 * 60 * 60 * 1_000;
+
+export interface AgentTokenPayload extends SignedTokenPayload {
+  kind: typeof AGENT_TOKEN_KIND;
+  playerKey: string;
+}
+
+export const issueAgentToken = async (opts: {
+  secret: string;
+  playerKey: string;
+  ttlMs?: number;
+  now?: number;
+}): Promise<{ token: string; expiresAt: number }> => {
+  const ttlMs = opts.ttlMs ?? AGENT_TOKEN_DEFAULT_TTL_MS;
+  const now = opts.now ?? Date.now();
+  const token = await signToken({
+    secret: opts.secret,
+    ttlMs,
+    now,
+    payload: { kind: AGENT_TOKEN_KIND, playerKey: opts.playerKey },
+  });
+  return { token, expiresAt: now + ttlMs };
+};
+
+export const verifyAgentToken = (
+  token: string,
+  opts: { secret: string; now?: number },
+): Promise<VerifyResult<AgentTokenPayload>> =>
+  verifyToken<AgentTokenPayload>(token, {
+    secret: opts.secret,
+    expectedKind: AGENT_TOKEN_KIND,
+    now: opts.now,
+  });
+
+export const extractBearerToken = (header: string | null): string | null => {
+  if (!header) return null;
+  const trimmed = header.trim();
+  if (!trimmed.toLowerCase().startsWith('bearer ')) return null;
+  const value = trimmed.slice(7).trim();
+  return value.length > 0 ? value : null;
+};
+
+export const isValidAgentPlayerKey = (raw: unknown): raw is string =>
+  typeof raw === 'string' &&
+  raw.length >= 8 &&
+  raw.length <= 64 &&
+  /^[A-Za-z0-9_-]+$/.test(raw) &&
+  raw.startsWith('agent_') &&
+  !raw.startsWith('agent_oauth_');
+
+// --- Per-match credential token (4h default) ---
+
+export const MATCH_TOKEN_KIND = 'delta-v.match.v1';
+export const MATCH_TOKEN_DEFAULT_TTL_MS = 4 * 60 * 60 * 1_000;
+
+export interface MatchTokenPayload extends SignedTokenPayload {
+  kind: typeof MATCH_TOKEN_KIND;
+  code: string;
+  playerToken: string;
+  agentTokenHash: string;
+}
+
+export const hashAgentToken = (agentToken: string): Promise<string> =>
+  sha256Hex(agentToken);
+
+export const issueMatchToken = async (opts: {
+  secret: string;
+  code: string;
+  playerToken: string;
+  agentToken?: string;
+  agentBinding?: string;
+  ttlMs?: number;
+  now?: number;
+}): Promise<{ token: string; expiresAt: number }> => {
+  const ttlMs = opts.ttlMs ?? MATCH_TOKEN_DEFAULT_TTL_MS;
+  const now = opts.now ?? Date.now();
+  const binding = opts.agentBinding ?? opts.agentToken;
+  if (!binding) {
+    throw new Error('issueMatchToken requires agentToken or agentBinding');
+  }
+  const agentTokenHash = await hashAgentToken(binding);
+  const token = await signToken({
+    secret: opts.secret,
+    ttlMs,
+    now,
+    payload: {
+      kind: MATCH_TOKEN_KIND,
+      code: opts.code,
+      playerToken: opts.playerToken,
+      agentTokenHash,
+    },
+  });
+  return { token, expiresAt: now + ttlMs };
+};
+
+export const verifyMatchToken = (
+  token: string,
+  opts: { secret: string; now?: number },
+): Promise<VerifyResult<MatchTokenPayload>> =>
+  verifyToken<MatchTokenPayload>(token, {
+    secret: opts.secret,
+    expectedKind: MATCH_TOKEN_KIND,
+    now: opts.now,
+  });

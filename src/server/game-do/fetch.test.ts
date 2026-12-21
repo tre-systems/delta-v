@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 
-import type { GameDoFetchDeps } from './fetch';
-import { handleGameDoFetch } from './fetch';
+import type { GameDoFetchDeps } from './http';
+import { handleGameDoFetch } from './http';
 
 const baseUrl = 'https://do.test';
 

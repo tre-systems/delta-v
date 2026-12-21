@@ -8,19 +8,13 @@ import type {
 } from '../../shared/types/domain';
 import type { S2C } from '../../shared/types/protocol';
 import { playInvalid, playPhaseChange } from '../audio';
-import { getServerErrorToastMessage } from '../messages/server-error-presentation';
-import { TOAST } from '../messages/toasts';
+import { getServerErrorToastMessage, TOAST } from '../messages';
 import { batch } from '../reactive';
 import {
   type AuthoritativeUpdate,
   type AuthoritativeUpdateDeps,
   applyAuthoritativeUpdate,
 } from './authoritative-updates';
-import {
-  applyWelcomeSession,
-  setLatencyMs,
-  setOpponentDisconnectDeadlineMs,
-} from './client-context-store';
 import {
   type ClientMessagePlan,
   deriveClientMessagePlan,
@@ -58,7 +52,6 @@ export interface MessageHandlerDeps {
   logScenarioBriefing: () => void;
   trackEvent: (event: string, props?: Record<string, unknown>) => void;
   recordLatencySample: (latencyMs: number) => void;
-  deserializeState: (raw: GameState) => GameState;
   renderer: {
     clearTrails: () => void;
   };
@@ -88,11 +81,10 @@ const applyWelcomePlan = (
   const reconnectAttempts = deps.ctx.reconnectAttempts;
   const currentState = deps.ctx.state;
 
-  applyWelcomeSession(
-    deps.ctx,
-    plan.kind === 'welcome' ? plan.playerId : -1,
-    plan.code,
-  );
+  deps.ctx.playerId = plan.kind === 'welcome' ? plan.playerId : -1;
+  deps.ctx.gameCode = plan.code;
+  deps.ctx.reconnectAttempts = 0;
+  deps.ctx.reconnectOverlayState = null;
 
   if (plan.kind === 'welcome') {
     deps.storePlayerToken(plan.code, plan.playerToken);
@@ -121,7 +113,7 @@ const applyGameStartPlan = (
   deps: MessageHandlerDeps,
   plan: Extract<ClientMessagePlan, { kind: 'gameStart' }>,
 ): void => {
-  const state = deps.deserializeState(plan.state);
+  const { state } = plan;
   const shouldShowBriefing =
     deps.ctx.state !== 'gameOver' &&
     deps.ctx.playerId >= 0 &&
@@ -195,11 +187,11 @@ const applyOpponentStatusPlan = (
   plan: Extract<ClientMessagePlan, { kind: 'opponentStatus' }>,
 ): void => {
   if (plan.status === 'disconnected' && plan.graceDeadlineMs) {
-    setOpponentDisconnectDeadlineMs(deps.ctx, plan.graceDeadlineMs);
+    deps.ctx.opponentDisconnectDeadlineMs = plan.graceDeadlineMs;
     return;
   }
 
-  setOpponentDisconnectDeadlineMs(deps.ctx, null);
+  deps.ctx.opponentDisconnectDeadlineMs = null;
   if (plan.status === 'reconnected') {
     deps.ui.overlay.showToast(TOAST.reconnect.opponent, 'info');
   }
@@ -293,7 +285,7 @@ export const handleServerMessage = (
     case 'stateUpdate':
     case 'gameOver': {
       if (plan.kind === 'gameOver') {
-        setOpponentDisconnectDeadlineMs(deps.ctx, null);
+        deps.ctx.opponentDisconnectDeadlineMs = null;
       }
       const authDeps: AuthoritativeUpdateDeps = {
         getCurrentGameState: () => deps.ctx.gameState,
@@ -306,7 +298,6 @@ export const handleServerMessage = (
         onCombatSingleResultComplete: deps.advanceToNextAttacker,
         onStateUpdateComplete: deps.transitionToPhase,
         logText: (text) => deps.ui.log.logText(text),
-        deserializeState: deps.deserializeState,
       };
       applyAuthoritativeUpdate(
         authDeps,
@@ -345,7 +336,7 @@ export const handleServerMessage = (
     }
     case 'pong':
       if (plan.latencyMs !== null) {
-        setLatencyMs(deps.ctx, plan.latencyMs);
+        deps.ctx.latencyMs = plan.latencyMs;
         deps.recordLatencySample(plan.latencyMs);
       }
       return;

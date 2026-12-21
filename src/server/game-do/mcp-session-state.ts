@@ -20,6 +20,21 @@ const enabledKey = (playerId: PlayerId): string => `mcpEnabled:${playerId}`;
 // appends (or a clear racing an append) cannot both read the same seq and
 // clobber each other's write.
 const mutationChains = new WeakMap<DurableObjectStorage, Promise<unknown>>();
+const enabledCache = new WeakMap<
+  DurableObjectStorage,
+  [boolean | undefined, boolean | undefined]
+>();
+
+const getEnabledTuple = (
+  storage: DurableObjectStorage,
+): [boolean | undefined, boolean | undefined] => {
+  let tuple = enabledCache.get(storage);
+  if (!tuple) {
+    tuple = [undefined, undefined];
+    enabledCache.set(storage, tuple);
+  }
+  return tuple;
+};
 
 const serializeMutation = <T>(
   storage: DurableObjectStorage,
@@ -37,22 +52,32 @@ export const enableHostedMcpSeatEvents = async (
   storage: DurableObjectStorage,
   playerId: PlayerId,
 ): Promise<void> => {
+  getEnabledTuple(storage)[playerId] = true;
   await storage.put(enabledKey(playerId), true);
 };
 
 const writeSeatEvent = async (
   storage: DurableObjectStorage,
   playerId: PlayerId,
-  message: S2C,
+  messageOrFactory: S2C | (() => S2C),
 ): Promise<void> => {
-  const [enabled, current, nextIdRaw] = await Promise.all([
-    storage.get<boolean>(enabledKey(playerId)),
-    storage.get<HostedMcpBufferedEvent[]>(eventsKey(playerId)),
-    storage.get<number>(eventSeqKey(playerId)),
-  ]);
+  const tuple = getEnabledTuple(storage);
+  let enabled = tuple[playerId];
+  if (enabled === undefined) {
+    enabled = (await storage.get<boolean>(enabledKey(playerId))) === true;
+    tuple[playerId] = enabled;
+  }
   if (!enabled) {
     return;
   }
+  const message =
+    typeof messageOrFactory === 'function'
+      ? messageOrFactory()
+      : messageOrFactory;
+  const [current, nextIdRaw] = await Promise.all([
+    storage.get<HostedMcpBufferedEvent[]>(eventsKey(playerId)),
+    storage.get<number>(eventSeqKey(playerId)),
+  ]);
   const nextId = nextIdRaw ?? 1;
   const events = current ?? [];
   events.push({
@@ -71,9 +96,15 @@ const writeSeatEvent = async (
 export const appendHostedMcpSeatEvent = (
   storage: DurableObjectStorage,
   playerId: PlayerId,
-  message: S2C,
-): Promise<void> =>
-  serializeMutation(storage, () => writeSeatEvent(storage, playerId, message));
+  message: S2C | (() => S2C),
+): Promise<void> => {
+  if (enabledCache.get(storage)?.[playerId] === false) {
+    return Promise.resolve();
+  }
+  return serializeMutation(storage, () =>
+    writeSeatEvent(storage, playerId, message),
+  );
+};
 
 export const readHostedMcpSeatEvents = async (
   storage: DurableObjectStorage,
@@ -119,6 +150,7 @@ export const clearHostedMcpSeatEvents = async (
 export const clearAllHostedMcpSessionState = async (
   storage: DurableObjectStorage,
 ): Promise<void> => {
+  enabledCache.set(storage, [false, false]);
   await storage.put({
     [eventsKey(0)]: [],
     [eventsKey(1)]: [],

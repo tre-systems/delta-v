@@ -16,9 +16,7 @@ const createContext = (
     selectedShipOverloadDirection: null,
     selectedShipWeakGravityChoices: null,
     combatTargetId: null,
-    queuedAttackCount: 0,
     torpedoAccelActive: false,
-    torpedoAimingActive: false,
     torpedoAccelDirection: null,
     torpedoAccelSteps: null,
     allShipsAcknowledged: false,
@@ -71,23 +69,13 @@ describe('game-client-keyboard', () => {
     }
   });
 
-  it('prioritizes combat target, queued attacks, and torpedo cancel on escape', () => {
+  it('prioritizes combat target and torpedo cancel on escape', () => {
     expect(actionFor('Escape', { combatTargetId: 'enemy-1' })).toEqual({
       kind: 'clearCombatSelection',
       preventDefault: false,
     });
 
-    expect(actionFor('Escape', { queuedAttackCount: 2 })).toEqual({
-      kind: 'undoQueuedAttack',
-      preventDefault: false,
-    });
-
     expect(actionFor('Escape', { torpedoAccelActive: true })).toEqual({
-      kind: 'clearTorpedoAcceleration',
-      preventDefault: false,
-    });
-
-    expect(actionFor('Escape', { torpedoAimingActive: true })).toEqual({
       kind: 'clearTorpedoAcceleration',
       preventDefault: false,
     });
@@ -178,56 +166,6 @@ describe('game-client-keyboard', () => {
       kind: 'launchOrdnance',
       preventDefault: false,
       ordnanceType: 'mine',
-    });
-
-    expect(
-      actionFor('3', {
-        state: 'playing_ordnance',
-        torpedoAimingActive: true,
-      }),
-    ).toEqual({
-      kind: 'setTorpedoAccel',
-      preventDefault: false,
-      direction: 2,
-      steps: 1,
-    });
-
-    expect(
-      actionFor('3', {
-        state: 'playing_ordnance',
-        torpedoAimingActive: true,
-        torpedoAccelDirection: 2,
-        torpedoAccelSteps: 1,
-      }),
-    ).toEqual({
-      kind: 'setTorpedoAccel',
-      preventDefault: false,
-      direction: 2,
-      steps: 2,
-    });
-
-    expect(
-      actionFor('3', {
-        state: 'playing_ordnance',
-        torpedoAimingActive: true,
-        torpedoAccelDirection: 2,
-        torpedoAccelSteps: 2,
-      }),
-    ).toEqual({
-      kind: 'setTorpedoAccel',
-      preventDefault: false,
-      direction: null,
-      steps: null,
-    });
-
-    expect(
-      actionFor('0', {
-        state: 'playing_ordnance',
-        torpedoAimingActive: true,
-      }),
-    ).toEqual({
-      kind: 'clearTorpedoAcceleration',
-      preventDefault: false,
     });
 
     expect(actionFor('5', { state: 'playing_astrogation' })).toEqual({

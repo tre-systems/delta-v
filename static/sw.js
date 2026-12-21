@@ -6,8 +6,6 @@ const PRECACHE_URLS = [
   `/style.css?v=${BUILD_HASH}`,
   '/favicon.svg',
   '/site.webmanifest',
-  '/manifest.json',
-  '/sitemap.xml',
   '/fonts/space-grotesk-latin.woff2',
   '/fonts/ibm-plex-mono-latin-400.woff2',
   '/fonts/ibm-plex-mono-latin-500.woff2',
@@ -29,9 +27,6 @@ self.addEventListener('activate', (event) => {
     caches.keys()
       .then((keys) => Promise.all(keys.filter((k) => k !== CACHE_NAME).map((k) => caches.delete(k))))
       .then(() => self.clients.claim())
-      .then(() => self.clients.matchAll().then((clients) =>
-        clients.forEach((client) => client.postMessage({ type: 'SW_UPDATED' }))
-      ))
   );
 });
 
@@ -53,20 +48,17 @@ self.addEventListener('fetch', (event) => {
     url.pathname.startsWith('/quick-match') ||
     url.pathname.startsWith('/replay/') ||
     url.pathname === '/mcp' ||
-    url.pathname.startsWith('/oauth/') ||
     url.pathname.startsWith('/healthz') ||
     url.pathname.startsWith('/health') ||
     url.pathname.startsWith('/status') ||
     url.pathname === '/error' ||
-    url.pathname === '/telemetry' ||
-    url.pathname === '/version.json'
+    url.pathname === '/telemetry'
   ) {
     return;
   }
 
   // Navigation (HTML): network-first. Only the application shell is written
-  // to Cache Storage; OAuth consent and other dynamic pages must never be
-  // retained even if a future route exclusion is accidentally loosened.
+  // to Cache Storage; dynamic pages must never be retained.
   if (event.request.mode === 'navigate') {
     event.respondWith(
       fetch(event.request)

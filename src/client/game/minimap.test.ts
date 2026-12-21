@@ -9,7 +9,7 @@ import {
   isPointInMinimap,
   projectMinimapToWorld,
   projectWorldToMinimap,
-} from './minimap';
+} from '../renderer/minimap';
 
 const bounds = {
   minQ: -2,

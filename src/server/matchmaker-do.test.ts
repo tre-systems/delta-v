@@ -16,6 +16,8 @@ import {
   OFFICIAL_QUICK_MATCH_BOT_PLAYER_KEY,
   OFFICIAL_QUICK_MATCH_BOT_USERNAME,
 } from '../shared/player';
+import type { Env } from './env';
+import { handleLiveMatchesList } from './matches-list';
 import { MatchmakerDO } from './matchmaker-do';
 
 type MockStorage = DurableObjectStorage & {
@@ -50,21 +52,13 @@ const createCtx = () => ({
 const createMatchmaker = (options?: {
   devMode?: string;
   officialBotEnabled?: string;
-  liveRegistryFetch?: (request: Request) => Promise<Response>;
 }) => {
   const initFetch = vi.fn<(request: Request) => Promise<Response>>(
     async (_request) => Response.json({ ok: true }, { status: 201 }),
   );
-  const liveRegistryFetch = vi.fn(
-    options?.liveRegistryFetch ??
-      (async () => Response.json({ active: false }, { status: 200 })),
-  );
   const ctx = createCtx();
   const gameStub = {
     fetch: initFetch,
-  } as unknown as DurableObjectStub;
-  const liveRegistryStub = {
-    fetch: liveRegistryFetch,
   } as unknown as DurableObjectStub;
   const matchmaker = new MatchmakerDO(
     ctx as unknown as DurableObjectState,
@@ -73,23 +67,18 @@ const createMatchmaker = (options?: {
         idFromName: vi.fn((name: string) => name as unknown as DurableObjectId),
         get: vi.fn(() => gameStub),
       },
-      LIVE_REGISTRY: {
-        idFromName: vi.fn((name: string) => name as unknown as DurableObjectId),
-        get: vi.fn(() => liveRegistryStub),
-      },
       ...(options?.devMode !== undefined ? { DEV_MODE: options.devMode } : {}),
       ...(options?.officialBotEnabled !== undefined
         ? { OFFICIAL_QUICK_MATCH_BOT_ENABLED: options.officialBotEnabled }
         : {}),
     } as unknown as {
       GAME: DurableObjectNamespace;
-      LIVE_REGISTRY: DurableObjectNamespace;
       DEV_MODE?: string;
       OFFICIAL_QUICK_MATCH_BOT_ENABLED?: string;
     },
   );
 
-  return { matchmaker, ctx, initFetch, liveRegistryFetch };
+  return { matchmaker, ctx, initFetch };
 };
 
 describe('MatchmakerDO', () => {
@@ -785,21 +774,20 @@ describe('MatchmakerDO', () => {
   it('allows the stable official bot to pair even when the live registry reports that key as active elsewhere', async () => {
     const now = vi.spyOn(Date, 'now');
     now.mockReturnValue(1_000);
-    const { matchmaker, initFetch } = createMatchmaker({
-      liveRegistryFetch: async (request) => {
-        const playerKey = decodeURIComponent(
-          request.url.split('/').at(-1) ?? '',
-        );
-        if (playerKey === OFFICIAL_QUICK_MATCH_BOT_PLAYER_KEY) {
-          return Response.json({
-            active: true,
-            code: 'OTHER',
-            scenario: 'duel',
-          });
-        }
-        return Response.json({ active: false });
-      },
-    });
+    const { matchmaker, initFetch } = createMatchmaker();
+
+    await matchmaker.fetch(
+      new Request('https://matchmaker.internal/live/register', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          code: 'OTHER',
+          scenario: 'duel',
+          startedAt: 1_000,
+          playerKeys: [OFFICIAL_QUICK_MATCH_BOT_PLAYER_KEY, 'someone_else'],
+        }),
+      }),
+    );
 
     const queued = await matchmaker.fetch(
       new Request('https://matchmaker.internal/enqueue', {
@@ -997,5 +985,113 @@ describe('MatchmakerDO', () => {
     expect(initFetch).toHaveBeenCalledTimes(pairCount);
     expect(leftSeatCounts).toEqual([pairCount / 2, pairCount / 2]);
     expect(rightSeatCounts).toEqual([pairCount / 2, pairCount / 2]);
+  });
+
+  it('registers, lists, filters hidden, deregisters, and sweeps stale live matches', async () => {
+    const now = vi.spyOn(Date, 'now');
+    now.mockReturnValue(10_000);
+    const { matchmaker } = createMatchmaker();
+
+    const regPublic = await matchmaker.fetch(
+      new Request('https://matchmaker.internal/live/register', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          code: 'PUB01',
+          scenario: 'duel',
+          startedAt: 10_000,
+          playerKeys: ['human_aaa12345', 'human_bbb12345'],
+        }),
+      }),
+    );
+    expect(regPublic.status).toBe(200);
+
+    const regHidden = await matchmaker.fetch(
+      new Request('https://matchmaker.internal/live/register', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          code: 'HID02',
+          scenario: 'duel',
+          startedAt: 12_000,
+          publicVisible: false,
+          playerKeys: ['agent_sandbox1'],
+        }),
+      }),
+    );
+    expect(regHidden.status).toBe(200);
+
+    const publicList = (await (
+      await matchmaker.fetch(
+        new Request('https://matchmaker.internal/live/list'),
+      )
+    ).json()) as { matches: Array<{ code: string }> };
+    expect(publicList.matches.map((m) => m.code)).toEqual(['PUB01']);
+
+    const allList = (await (
+      await matchmaker.fetch(
+        new Request('https://matchmaker.internal/live/list?includeHidden=1'),
+      )
+    ).json()) as { matches: Array<{ code: string }> };
+    expect(allList.matches.map((m) => m.code)).toEqual(['HID02', 'PUB01']);
+
+    const del = await matchmaker.fetch(
+      new Request('https://matchmaker.internal/live/deregister/PUB01', {
+        method: 'DELETE',
+      }),
+    );
+    expect(del.status).toBe(200);
+
+    // Advance past the 2-hour live match TTL and verify alarm sweeps HID02.
+    now.mockReturnValue(12_000 + 2 * 60 * 60 * 1000 + 1);
+    await matchmaker.alarm();
+    const afterSweep = (await (
+      await matchmaker.fetch(
+        new Request('https://matchmaker.internal/live/list?includeHidden=1'),
+      )
+    ).json()) as { matches: Array<{ code: string }> };
+    expect(afterSweep.matches).toEqual([]);
+  });
+
+  it('handleLiveMatchesList proxies to MatchmakerDO and returns safe fallback on error', async () => {
+    const okEnv = {
+      MATCHMAKER: {
+        idFromName: vi.fn((name: string) => name as unknown as DurableObjectId),
+        get: vi.fn(
+          () =>
+            ({
+              fetch: vi.fn(async () =>
+                Response.json({
+                  matches: [{ code: 'LIVE1', scenario: 'duel', startedAt: 1 }],
+                }),
+              ),
+            }) as unknown as DurableObjectStub,
+        ),
+      },
+    } as unknown as Env;
+
+    const okRes = await handleLiveMatchesList(okEnv);
+    expect(okRes.status).toBe(200);
+    await expect(okRes.json()).resolves.toEqual({
+      matches: [{ code: 'LIVE1', scenario: 'duel', startedAt: 1 }],
+    });
+
+    const failEnv = {
+      MATCHMAKER: {
+        idFromName: vi.fn((name: string) => name as unknown as DurableObjectId),
+        get: vi.fn(
+          () =>
+            ({
+              fetch: vi.fn(async () => {
+                throw new Error('DO down');
+              }),
+            }) as unknown as DurableObjectStub,
+        ),
+      },
+    } as unknown as Env;
+
+    const failRes = await handleLiveMatchesList(failEnv);
+    expect(failRes.status).toBe(200);
+    await expect(failRes.json()).resolves.toEqual({ matches: [] });
   });
 });

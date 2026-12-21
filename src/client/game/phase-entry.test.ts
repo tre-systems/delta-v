@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { asGameId, asShipId } from '../../shared/ids';
 import { buildSolarSystemMap } from '../../shared/map-data';
 import type { GameState, Ship } from '../../shared/types/domain';
-import { deriveClientStateEntryPlan } from './phase-entry';
+import { deriveClientStateEntryPlan } from './phase';
 
 const map = buildSolarSystemMap();
 

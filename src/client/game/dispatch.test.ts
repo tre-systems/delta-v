@@ -160,35 +160,6 @@ describe('dispatch: planning state mutations', () => {
     expect(plan.selectedShipId).toBe('ship-1');
   });
 
-  it('undoQueuedAttack pops the last attack', () => {
-    const plan = createPlanningStore();
-    plan.queueCombatAttack({
-      attackerIds: [asShipId('a')],
-      targetId: asShipId('b'),
-      targetType: 'ship',
-      attackStrength: 2,
-    });
-    plan.queueCombatAttack({
-      attackerIds: [asShipId('c')],
-      targetId: asShipId('d'),
-      targetType: 'ship',
-      attackStrength: 1,
-    });
-
-    plan.popQueuedAttack();
-
-    expect(plan.queuedAttacks).toHaveLength(1);
-    expect(plan.queuedAttacks[0].attackerIds).toEqual(['a']);
-  });
-
-  it('undoQueuedAttack on empty array is a no-op', () => {
-    const plan = createPlanningStore();
-
-    plan.popQueuedAttack();
-
-    expect(plan.queuedAttacks).toHaveLength(0);
-  });
-
   it('setTorpedoAccel stores direction and steps', () => {
     const plan = createPlanningStore();
 

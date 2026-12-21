@@ -20,11 +20,10 @@
 // scale; revisit with a per-player hash-set if it becomes hot.
 
 import type { GameId } from '../../shared/ids';
-import { hasOfficialQuickMatchBot } from '../../shared/player';
+import { hasOfficialQuickMatchBot, playerKeyRole } from '../../shared/player';
 import { type Rating, updateRating } from '../../shared/rating/glicko2';
 import type { GameState } from '../../shared/types/domain';
 import { reportLifecycleEvent } from '../game-do/telemetry';
-import { playerKeyRole } from '../identity-redaction';
 import type { RoomConfig } from '../protocol';
 import { type PlayerRecord, selectPlayerByKey } from './player-store';
 
@@ -325,34 +324,4 @@ export const writeMatchRatingIfEligible = async (
       officialBotMatch,
     },
   };
-};
-
-// Scheduler helper that mirrors scheduleArchiveCompletedMatch — used
-// inside the DO publication pipeline. Fire-and-forget via waitUntil;
-// errors log to the D1 `events` table via reportLifecycleEvent so
-// operators can see the conversion rate (applied / skipped / failed)
-// in production without tailing logs.
-export const scheduleMatchRatingUpdate = (
-  deps: {
-    db: D1Database | undefined;
-    waitUntil: (p: Promise<unknown>) => void;
-    getRoomConfig: () => Promise<RoomConfig | null>;
-  },
-  state: GameState,
-): void => {
-  if (!deps.db) return;
-
-  deps.waitUntil(
-    (async () => {
-      const roomConfig = await deps.getRoomConfig();
-      if (!roomConfig) return;
-      const db = deps.db;
-      if (!db) return;
-      await writeAndReportMatchRatingIfEligible(
-        { db, waitUntil: deps.waitUntil },
-        state,
-        roomConfig,
-      );
-    })(),
-  );
 };

@@ -22,7 +22,6 @@ import {
   setBurnDirection,
   skipShipBurn,
   steerFleet,
-  undoSelectedShipBurn,
 } from './astrogation-actions';
 import {
   adjustCombatStrength,
@@ -32,8 +31,6 @@ import {
   cycleCombatAttacker,
   cycleCombatTarget,
   endCombatPhase,
-  fireAllAttacks,
-  queueAttack,
   resetCombatStrengthToMax,
   sendSkipCombat,
 } from './combat-actions';
@@ -99,14 +96,6 @@ const setCombatPlan = (
   plan: Extract<GameCommand, { type: 'setCombatPlan' }>,
 ): void => {
   planningState.applyCombatPlanUpdate(plan.plan, plan.selectedShipId);
-};
-
-const undoQueuedAttack = (deps: CommandRouterDeps): void => {
-  const queuedCount = deps.ctx.planningState.queuedAttacks.length;
-  deps.ctx.planningState.popQueuedAttack();
-  if (queuedCount > 0) {
-    playCancel();
-  }
 };
 
 const getActiveLogisticsContext = (
@@ -190,7 +179,7 @@ type PartialCommandHandlerMap<T extends CommandType> = {
 
 const astrogationHandlers = {
   confirmOrders: (deps) => confirmOrders(deps.astrogationDeps),
-  undoBurn: (deps) => undoSelectedShipBurn(deps.astrogationDeps),
+  undoBurn: (deps) => clearSelectedBurn(deps.astrogationDeps),
   landFromOrbit: (deps) => {
     const shipId = deps.ctx.planningState.selectedShipId;
     if (!shipId) return;
@@ -231,8 +220,6 @@ const astrogationHandlers = {
 >;
 
 const combatHandlers = {
-  queueAttack: (deps) => queueAttack(deps.combatDeps),
-  fireAllAttacks: (deps) => fireAllAttacks(deps.combatDeps),
   confirmSingleAttack: (deps) => confirmSingleAttack(deps.combatDeps),
   endCombat: (deps) => endCombatPhase(deps.combatDeps),
   skipCombat: (deps) => sendSkipCombat(deps.combatDeps),
@@ -244,7 +231,6 @@ const combatHandlers = {
     clearCombatSelection(deps.combatDeps);
     playCancel();
   },
-  undoQueuedAttack,
   cycleCombatAttacker: (deps, cmd) =>
     cycleCombatAttacker(deps.combatDeps, cmd.direction, (hex) =>
       deps.renderer.centerOnHex(hex),
@@ -254,8 +240,6 @@ const combatHandlers = {
       deps.renderer.centerOnHex(hex),
     ),
 } satisfies PartialCommandHandlerMap<
-  | 'queueAttack'
-  | 'fireAllAttacks'
   | 'confirmSingleAttack'
   | 'endCombat'
   | 'skipCombat'
@@ -263,7 +247,6 @@ const combatHandlers = {
   | 'resetCombatStrength'
   | 'setCombatPlan'
   | 'clearCombatSelection'
-  | 'undoQueuedAttack'
   | 'cycleCombatAttacker'
   | 'cycleCombatTarget'
 >;

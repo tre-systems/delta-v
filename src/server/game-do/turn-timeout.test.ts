@@ -8,7 +8,7 @@ import {
   SCENARIOS,
 } from '../../shared/map-data';
 import type { GameState } from '../../shared/types/domain';
-import { runGameDoTurnTimeout } from './turn-timeout';
+import { runGameDoTurnTimeout } from './alarm';
 
 const map = buildSolarSystemMap();
 

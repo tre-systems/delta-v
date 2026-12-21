@@ -7,16 +7,12 @@ import {
 
 export default defineConfig({
   test: {
-    include: [
-      'src/server/**/*.test.ts',
-      'src/shared/**/*.test.ts',
-      'packages/mcp-adapter/**/*.test.ts',
-    ],
+    include: ['src/server/**/*.test.ts', 'src/shared/**/*.test.ts'],
     exclude: ['e2e/**'],
     environment: 'node',
     coverage: {
       provider: 'v8',
-      include: ['src/server/**/*.ts', 'src/shared/**/*.ts', 'packages/mcp-adapter/**/*.ts'],
+      include: ['src/server/**/*.ts', 'src/shared/**/*.ts'],
       exclude: coverageExclude,
       reporter: coverageReporter,
       reportsDirectory: './coverage/server-shared',

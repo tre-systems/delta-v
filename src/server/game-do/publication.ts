@@ -16,9 +16,9 @@ import {
 import { scheduleArchiveCompletedMatch } from './match-archive';
 import {
   resolveStateBearingMessage,
-  STATEFUL_SERVER_MESSAGE_TYPES,
   type StatefulServerMessage,
 } from './message-builders';
+import { GAME_DO_STORAGE_KEYS } from './storage-keys';
 
 export interface PublicationDeps {
   storage: DurableObjectStorage;
@@ -26,7 +26,6 @@ export interface PublicationDeps {
   waitUntil: (promise: Promise<unknown>) => void;
   getGameCode: () => Promise<string>;
   getRoomConfig: () => Promise<RoomConfig | null>;
-  verifyProjectionParity: (state: GameState) => Promise<void>;
   broadcastStateChange: (
     state: GameState,
     primaryMessage?: StatefulServerMessage,
@@ -96,17 +95,7 @@ export const runPublicationPipeline = async (
   const replayMessage = resolveStateBearingMessage(state, primaryMessage);
   let ratingDeltasByPlayerId: Partial<Record<PlayerId, number>> | undefined;
 
-  if (
-    !STATEFUL_SERVER_MESSAGE_TYPES.includes(
-      replayMessage.type as (typeof STATEFUL_SERVER_MESSAGE_TYPES)[number],
-    )
-  ) {
-    throw new Error(
-      `Unsupported stateful server message: ${replayMessage.type}`,
-    );
-  }
-
-  // Step 1: Append events
+  // Step 1: Append events & persist authoritative currentState directly
   const eventSeq =
     events.length === 0
       ? await getEventStreamLength(deps.storage, state.gameId)
@@ -120,7 +109,9 @@ export const runPublicationPipeline = async (
           return getEventStreamLength(deps.storage, state.gameId);
         })();
 
-  // Step 2: Checkpoint
+  await deps.storage.put(GAME_DO_STORAGE_KEYS.currentState, state);
+
+  // Step 2: Checkpoint (for R2 replay archives)
   if (
     events.some(
       (event) => event.type === 'turnAdvanced' || event.type === 'gameOver',
@@ -129,10 +120,7 @@ export const runPublicationPipeline = async (
     await saveCheckpoint(deps.storage, state.gameId, state, eventSeq);
   }
 
-  // Step 3: Verify projection parity
-  await deps.verifyProjectionParity(state);
-
-  // Step 4: Archive if game over
+  // Step 3: Archive & rate if game over
   if (events.some((event) => event.type === 'gameOver')) {
     scheduleArchiveCompletedMatch(
       {

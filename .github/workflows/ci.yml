@@ -35,11 +35,8 @@ jobs:
       - name: Verify CSP hashes
         run: npm run check:csp
 
-      - name: Install Graphviz
-        run: sudo apt-get update && sudo apt-get install -y graphviz
-
-      - name: Verify doc links and diagrams
-        run: npm run check:doc-links && npm run check:diagrams
+      - name: Verify doc links
+        run: npm run check:doc-links
 
       - name: Install Playwright Chromium
         run: npx playwright install --with-deps chromium
@@ -62,7 +59,7 @@ jobs:
       - name: Run Headless Engine Simulations
         # Aligned with pre-commit (60) so local and CI see the same
         # balance variance; keep both in sync when changing. See
-        # docs/SIMULATION_TESTING.md.
+        # docs/AI.md.
         run: npm run simulate all 60 -- --ci
 
       - name: Validate production deploy config

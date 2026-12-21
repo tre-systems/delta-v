@@ -4,22 +4,13 @@ import { playWarning } from '../audio';
 import { createConnectivityController } from '../connectivity';
 import { byId, clearHTML } from '../dom';
 import { createInputHandler } from '../input';
-import { shouldPresentToast } from '../messages/notification-policy';
-import { TOAST } from '../messages/toasts';
-import { recordLocalAiMatchCompleted } from '../pwa-install';
+import { shouldPresentToast, TOAST } from '../messages';
 import type { Dispose } from '../reactive';
 import { createRenderer } from '../renderer/renderer';
 import { track } from '../telemetry';
 import { createTutorial } from '../tutorial';
 import { createUIManager } from '../ui/ui';
 import type { AstrogationActionDeps } from './astrogation-actions';
-import {
-  type CameraControllerDeps,
-  cycleShip,
-  focusNearestEnemy,
-  focusOwnFleet,
-} from './camera-controller';
-import { setAIDifficulty } from './client-context-store';
 import { setupClientRuntime } from './client-runtime';
 import {
   type CombatActionDeps,
@@ -36,6 +27,12 @@ import { createMainInteractionController } from './main-interactions';
 import type { MainNetworkDeps } from './main-session-network';
 import { resumeLocalGameFromMain } from './main-session-network';
 import { createMainSessionShell } from './main-session-shell';
+import {
+  type CameraControllerDeps,
+  cycleShip,
+  focusNearestEnemy,
+  focusOwnFleet,
+} from './navigation';
 import type { OrdnanceActionDeps } from './ordnance-actions';
 import type { ClientState } from './phase';
 import { createPlayerProfileService } from './player-profile-service';
@@ -146,6 +143,7 @@ export const createGameClient = () => {
     renderer,
     ui,
     hud,
+    map,
     logistics: {
       renderLogisticsPanel,
     },
@@ -226,9 +224,6 @@ export const createGameClient = () => {
       turn: ctx.gameStateSignal.peek()?.turnNumber,
       ...(onboardingEntry ? { entry: onboardingEntry } : {}),
     });
-    if (ctx.isLocalGame) {
-      recordLocalAiMatchCompleted();
-    }
     presentGameOver(presentationDeps, won, reason, ratingDelta, {
       trainingComplete: onboardingEntry === 'training',
     });
@@ -371,7 +366,9 @@ export const createGameClient = () => {
     replayController,
     sessionApi,
     mainNetworkDeps: networkDeps,
-    setAIDifficulty: (difficulty) => setAIDifficulty(ctx, difficulty),
+    setAIDifficulty: (difficulty) => {
+      ctx.aiDifficulty = difficulty;
+    },
     resetTutorial: () => tutorial.reset(),
     onTutorialGameplayAction: (action) => tutorial.onGameplayAction(action),
     exitToMenu,

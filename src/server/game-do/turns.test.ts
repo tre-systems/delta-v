@@ -12,7 +12,7 @@ import {
   SCENARIOS,
 } from '../../shared/map-data';
 import type { GameState } from '../../shared/types/domain';
-import { resolveTurnTimeoutOutcome } from './turns';
+import { resolveTurnTimeoutOutcome } from './alarm';
 
 const createState = (): GameState => {
   return createGameOrThrow(

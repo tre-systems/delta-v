@@ -19,13 +19,8 @@ import type {
 } from '../../shared/types/domain';
 import type { PlanningState } from '../game/planning';
 import type { AnimationState } from './animation';
-import { isOwnShipForViewer } from './colours';
-import {
-  getCombatOverlayHighlights,
-  getCombatPreview,
-  getQueuedCombatOverlayAttacks,
-} from './combat';
-import { drawOrdnanceVelocity } from './draw';
+import { getCombatOverlayHighlights, getCombatPreview } from './combat';
+import { drawOrdnanceVelocity, isOwnShipForViewer, scaledFont } from './draw';
 import {
   getDetonatedOrdnanceOverlay,
   getOrdnanceColor,
@@ -33,7 +28,6 @@ import {
   getOrdnanceLifetimeView,
   getOrdnancePulse,
 } from './entities';
-import { scaledFont } from './text';
 
 export interface RenderOrdnanceInput {
   ctx: CanvasRenderingContext2D;
@@ -435,35 +429,6 @@ export const renderCombatOverlay = ({
   if (isAnimating) return;
 
   const pulse = 0.5 + 0.3 * Math.sin(now / 300);
-
-  // Queued attacks
-  for (const queued of getQueuedCombatOverlayAttacks(
-    state,
-    planningState.queuedAttacks,
-  )) {
-    const targetPos = hexToPixel(queued.targetPosition, hexSize);
-
-    for (const attackerPosition of queued.attackerPositions) {
-      const attackerPos = hexToPixel(attackerPosition, hexSize);
-
-      ctx.strokeStyle = 'rgba(79, 195, 247, 0.3)';
-      ctx.lineWidth = 1;
-      ctx.setLineDash([4, 4]);
-      ctx.beginPath();
-      ctx.moveTo(attackerPos.x, attackerPos.y);
-      ctx.lineTo(targetPos.x, targetPos.y);
-      ctx.stroke();
-      ctx.setLineDash([]);
-    }
-
-    ctx.strokeStyle = 'rgba(255, 80, 80, 0.4)';
-    ctx.lineWidth = 1.5;
-    ctx.setLineDash([3, 3]);
-    ctx.beginPath();
-    ctx.arc(targetPos.x, targetPos.y, 15, 0, Math.PI * 2);
-    ctx.stroke();
-    ctx.setLineDash([]);
-  }
 
   // Highlights
   const highlights = getCombatOverlayHighlights(

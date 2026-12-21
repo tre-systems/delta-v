@@ -1,9 +1,9 @@
 #!/usr/bin/env node
-// Verify internal markdown links (file + anchor) across docs/, patterns/, agent skills, README.md, AGENTS.md, AGENT_SPEC.md.
+// Verify internal markdown links (file + anchor) across docs/, agent skills, README.md, AGENTS.md.
 // Usage: node scripts/check-doc-links.mjs  (exit 0 on success, 1 if any broken links)
 
-import { readFileSync, readdirSync, statSync } from 'node:fs';
-import { resolve, dirname, relative, join } from 'node:path';
+import { readdirSync, readFileSync, statSync } from 'node:fs';
+import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -11,9 +11,7 @@ const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const ROOTS = [
   'README.md',
   'AGENTS.md',
-  'AGENT_SPEC.md',
   'docs',
-  'patterns',
   '.claude/skills',
   '.agents/skills',
 ];
@@ -87,8 +85,7 @@ for (const file of files) {
     if (mask[i]) return;
     // Strip inline code spans so [foo](bar) inside `code` isn't treated as a link.
     const stripped = line.replace(/`[^`]*`/g, (m) => ' '.repeat(m.length));
-    let m;
-    while ((m = linkRe.exec(stripped)) !== null) {
+    for (const m of stripped.matchAll(linkRe)) {
       const href = m[2];
       // Only check internal links (not http/https/mailto/anchors in same file).
       if (/^[a-z]+:/i.test(href) || href.startsWith('#')) {
@@ -108,14 +105,18 @@ for (const file of files) {
       try {
         statSync(targetAbs);
       } catch {
-        errors.push(`${file}:${i + 1}  missing file  ${href}  (resolves to ${targetRel})`);
+        errors.push(
+          `${file}:${i + 1}  missing file  ${href}  (resolves to ${targetRel})`,
+        );
         continue;
       }
 
       if (anchor && targetAbs.endsWith('.md')) {
         const anchors = headingsByFile.get(targetRel);
         if (anchors && !anchors.has(anchor)) {
-          errors.push(`${file}:${i + 1}  missing anchor  ${href}  (in ${targetRel})`);
+          errors.push(
+            `${file}:${i + 1}  missing anchor  ${href}  (in ${targetRel})`,
+          );
         }
       }
     }
@@ -123,10 +124,12 @@ for (const file of files) {
 }
 
 if (errors.length === 0) {
-  console.log(`OK — checked ${files.length} markdown files, no broken internal links.`);
+  console.log(
+    `OK — checked ${files.length} markdown files, no broken internal links.`,
+  );
   process.exit(0);
 }
 
 console.error(`Found ${errors.length} broken link(s):\n`);
-for (const err of errors) console.error('  ' + err);
+for (const err of errors) console.error(`  ${err}`);
 process.exit(1);

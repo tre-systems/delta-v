@@ -1,399 +1,92 @@
 # Delta-V Protocol & Data Contracts
 
-Wire format, state shapes, and hex math — the surface area an agent writer or server-side developer needs to read. Rules and scenarios live in [SPEC.md](./SPEC.md); module layout lives in [ARCHITECTURE.md](./ARCHITECTURE.md). The TypeScript modules are authoritative when prose drifts:
+HTTP routes, WebSocket messages, hex math, and error codes. Game rules live in [SPEC.md](./SPEC.md); system architecture lives in [ARCHITECTURE.md](./ARCHITECTURE.md); hosted MCP tools live in [AGENTS.md](./AGENTS.md); rate limits & auth live in [OPERATIONS.md](./OPERATIONS.md).
 
-- `src/shared/types/protocol.ts` — C2S / S2C messages
-- `src/shared/types/domain.ts` — `GameState`, `Ship`, `Phase`
+Authoritative TypeScript definitions always win over prose:
+
+- `src/shared/types/protocol.ts` — `C2S` / `S2C` message unions
+- `src/shared/types/domain.ts` — `GameState`, `Ship`, `Phase`, `ErrorCode`
 - `src/shared/types/scenario.ts` — `ScenarioDefinition`, `ScenarioRules`
-
-## Cloudflare Topology
-
-Delta-V runs on Cloudflare Workers with four Durable Object classes ([`wrangler.toml`](../wrangler.toml)):
-
-| Binding | Class | Role |
-| --- | --- | --- |
-| `GAME` | `GameDO` | One room per active match — event stream, checkpoints, WebSocket, alarms |
-| `MATCHMAKER` | `MatchmakerDO` | Singleton `global` — quick-match ticket queue and seat pairing |
-| `LIVE_REGISTRY` | `LiveRegistryDO` | Singleton — "Live now" registry for `GET /api/matches?status=live` |
-| `OAUTH` | `OAuthDO` | Singleton — ChatGPT authorization requests/codes and rotating refresh-token families |
-
-Plus a D1 database (`DB`) for telemetry + match archive metadata, and an R2 bucket (`MATCH_ARCHIVE`) for completed match JSON. See [ARCHITECTURE.md](./ARCHITECTURE.md) for how these fit together.
+- `src/shared/protocol.ts` — runtime `C2S` / `S2C` validators
 
 ## HTTP Endpoints
 
 | Route | Method | Purpose |
 | --- | --- | --- |
-| `/` | GET | Serve the SPA |
-| `/create` | POST | Generate a 5-char room code + creator reconnect token; lock the scenario |
-| `/quick-match` | POST | Enqueue a matchmaking ticket; optional `agentSandbox: true` / `unrated: true` creates an unrated evaluation match isolated from rated quick match |
-| `/quick-match/:ticket` | GET | Poll ticket state (`waiting`, `matched`, `expired`) |
-| `/join/:code` | GET | Preflight join / reconnect validation; returns `{ ok, scenario, seatStatus }` on success |
-| `/replay/:code` | GET | Replay for a specific match: public archived replay via `?viewer=spectator&gameId=ROOMCODE-mN`, or player-authenticated replay via `playerToken` |
+| `/` | GET | Serve the game SPA (`index.html`) |
+| `/matches`, `/leaderboard`, `/agents` | GET | Public match-history, leaderboard, and agent quick-start pages |
+| `/create` | POST | Allocate a 5-char room code + creator `playerToken`; initialize `GameDO` |
+| `/quick-match` | POST | Enqueue a matchmaking ticket (supports `agentSandbox: true` / `rendezvousCode`) |
+| `/quick-match/:ticket` | GET | Poll ticket status (`waiting`, `matched`, `expired`) |
+| `/join/:code` | GET | Preflight join/reconnect check (`{ ok, scenario, seatStatus }`) |
+| `/replay/:code` | GET | Replay timeline (`?viewer=spectator&gameId=...` or `?playerToken=...`) |
 | `/ws/:code` | GET (upgrade) | WebSocket upgrade to the room's `GameDO` |
-| `/api/agent-token` | POST | Register a manual agent and issue a 24 h HMAC-signed `agentToken`; first response also returns a once-disclosed renewal `agentSecret`, required for later mint/rename operations unless a valid Bearer is supplied (see [AGENT_SPEC.md](../AGENT_SPEC.md)) |
-| `/.well-known/oauth-protected-resource`<br>`/.well-known/oauth-protected-resource/mcp` | GET | RFC 9728 metadata for the hosted MCP resource and its `game:play` scope |
-| `/.well-known/oauth-authorization-server` | GET | OAuth authorization-server metadata: authorization/token/revocation endpoints, CIMD, S256 PKCE, and supported grants |
-| `/oauth/authorize` | GET, POST | Validate ChatGPT's Client ID Metadata Document and PKCE request, then show/process bot callsign consent |
-| `/oauth/token` | POST | Redeem a one-time authorization code or rotate a refresh token; form-encoded OAuth response |
-| `/oauth/revoke` | POST | Revoke the refresh-token family containing an OAuth refresh token |
-| `/api/claim-name` | POST | Bind a human `playerKey` to a leaderboard username (first-call-wins) |
-| `/api/player-recovery/issue` | POST | Issue a human callsign recovery code; returns the raw code once and stores only a D1 hash |
-| `/api/player-recovery/restore` | POST | Restore a human `{ playerKey, username }` profile from a valid recovery code |
-| `/api/player-recovery/revoke` | POST | Revoke the current recovery code for a human `playerKey` |
-| `/api/leaderboard` | GET | Public leaderboard query (ordered by Glicko-2 rating; provisional rows hidden by default) |
-| `/api/leaderboard/me` | GET | Per-player rank lookup (`?playerKey=…`) for the home-screen hint |
-| `/mcp` | POST | Remote MCP endpoint; accepts ChatGPT OAuth or a manual 24 h agent Bearer, then uses stateless JSON-RPC plus per-match handles (see [DELTA_V_MCP.md](./DELTA_V_MCP.md)) |
-| `/api/matches` | GET | Match listing (`?status=live` for in-progress from `LIVE_REGISTRY`; archived listing accepts `limit`, `before`, optional `scenario`, optional `winner=0|1|draw`, and optional `status=archived`; invalid filters return `400 invalid_query`; archived rows include public callsigns when rating metadata exists, but never expose player keys) |
-| `/api/metrics` | GET | Internal operator metrics snapshot; requires `Authorization: Bearer <INTERNAL_METRICS_TOKEN>` in production |
-| `/matches` | GET | Public match-history HTML page |
-| `/leaderboard` | GET | Public leaderboard HTML page |
-| `/agents` | GET | Agent landing page |
-| `/.well-known/agent.json` | GET | Machine-readable agent manifest |
-| `/agent-playbook.json` | GET | Phase/action map for agents |
-| `/version.json` | GET | Build-time `{ packageVersion, assetsHash }` for support/cache-bust debugging |
-| `/healthz` (aliases: `/health`, `/status`) | GET | Liveness probe: `{ ok, sha, bootedAt }` (`sha` resolves from deploy metadata, then `/version.json` `assetsHash`) |
-| `/telemetry`, `/error` | POST | Client-side reporting (JSON, ≤ 4 KB) |
+| `/api/agent-token` | POST | Register an `agent_*` identity and mint a 24h HMAC `agentToken` (first call also returns once-disclosed `agentSecret`) |
+| `/mcp` | POST | Hosted Stateless MCP endpoint (Bearer `agentToken`, JSON-RPC; see [AGENTS.md](./AGENTS.md)) |
+| `/api/claim-name` | POST | Claim/rename a human leaderboard callsign for a `playerKey` |
+| `/api/player-recovery/{issue,restore,revoke}` | POST | One-time human callsign recovery code lifecycle (D1 stores SHA-256 hash only) |
+| `/api/leaderboard`, `/api/leaderboard/me` | GET | Public Glicko-2 leaderboard and per-player rank lookup |
+| `/api/matches` | GET | `?status=live` (from `MatchmakerDO`) or archived history (`limit`, `before`, `scenario`, `winner`, `status=archived`) |
+| `/version.json` | GET | Build-time `{ packageVersion, assetsHash }` |
+| `/healthz` (aliases `/health`, `/status`) | GET | Liveness probe `{ ok, sha, bootedAt }` |
+| `/telemetry`, `/error` | POST | Opt-in client reporting (JSON, ≤ 4 KB) |
 
-Rate limits for each route: [SECURITY.md#3-rate-limiting-architecture](./SECURITY.md#3-rate-limiting-architecture).
-
-Public read endpoints (`/healthz`, `/api/matches`, `/api/leaderboard`, `/api/leaderboard/me`, `/replay/:code`, `/.well-known/agent.json`) send `Access-Control-Allow-Origin: *` plus the shared response-security header baseline documented in [SECURITY.md](./SECURITY.md).
-
-### ChatGPT OAuth contract
-
-ChatGPT web connects as a developer-mode app using
-`https://delta-v.tre.systems/mcp`. Its OAuth client ID is an HTTPS Client ID
-Metadata Document below `https://chatgpt.com/oauth/`; production rejects other
-client-ID origins. Authorization requests must use `response_type=code`, the
-exact MCP `resource`, the single `game:play` scope, an exact redirect from the
-validated client document, and an S256 PKCE challenge. The browser consent
-flow chooses a unique callsign and creates or reuses a server-generated
-`agent_oauth_...` identity.
-
-Authorization codes are single-use and expire after 5 minutes. Access tokens
-expire after 1 hour and are bound to issuer, MCP audience, scope, client,
-grant, subject, and player identity. Refresh tokens expire after at most 30
-days, rotate on every exchange, and are stored only as hashes in `OAuthDO`.
-See [SECURITY.md#remote-mcp-token-model](./SECURITY.md#remote-mcp-token-model)
-for the security invariants.
+Public read routes (`/healthz`, `/health`, `/status`, `/api/matches`, `/api/leaderboard`, `/api/leaderboard/me`, `/replay/:code`) return `Access-Control-Allow-Origin: *` plus the shared security headers in `src/server/response-headers.ts`. Rate limits: [OPERATIONS.md#2-rate-limits](./OPERATIONS.md#2-rate-limits).
 
 ## Room Lifecycle
 
-![Match lifecycle and recovery](./diagrams/match-lifecycle.png)
-
-```
-1. POST /create
-   → Worker allocates a 5-char room code + creator token → DO /init
-   → { code, playerToken, ... }
-
-2. GET /join/{code}?playerToken=X        (optional preflight)
-   → `{ ok: true, scenario, seatStatus }` when the room exists
-
-3. GET /replay/{code}?viewer=spectator&gameId=ROOMCODE-mN
-   → public archived replay fetch, projected from checkpoint + event stream
-   (or `?playerToken=X&gameId=ROOMCODE-mN` for player-authenticated replay)
-
-4. WebSocket /ws/{code}[?playerToken=X]
-   → DO accepts, tags the socket with player ID (0 | 1 | spectator)
-
-5. Both unique seats connected
-   → createGame() → broadcast gameStart
-
-6. Game loop
-   → C2S action → engine → save events → restart timer → broadcast S2C result
-
-7. Disconnect
-   → 30 s grace period → reconnect with token, or forfeit
-```
-
-Players are seat-based (Player 0 / Player 1). The creator seat is token-protected; the guest seat is claimed by room code alone until a player token is issued in the `welcome` message.
+1. `POST /create` (or `MatchmakerDO` pairing) allocates a 5-char room code (`CODE_CHARS`, 32⁵ combinations) and initializes `GameDO`.
+2. Clients optionally preflight `GET /join/{code}?playerToken=X`, then connect via `GET /ws/{code}[?playerToken=X]`.
+3. `resolveSeatAssignment()` (`src/server/protocol.ts`) matches tokens first, rejects invalid tokens (`403`), assigns open unclaimed seats to guests, or rejects full rooms (`409`).
+4. Once both seats connect, `GameDO` starts the match and broadcasts `gameStart`.
+5. Each validated `C2S` action runs through the shared engine, persists `currentState` + chunked events, restarts timers, and broadcasts one viewer-filtered state-bearing `S2C` frame (followed by `gameOver` when terminal).
+6. Disconnecting starts a 30s grace alarm; reconnecting with `playerToken` resumes the seat, otherwise the room forfeits on timeout.
 
 ## WebSocket Protocol
 
-JSON messages over WebSocket. Turn-based, so frequency is low. The snippets below are intentionally concise — `src/shared/types/protocol.ts` is authoritative.
+All WebSocket frames are JSON discriminated unions validated at the boundary (`src/shared/protocol.ts`). Chat strings are trimmed and blank post-trim messages are rejected.
 
-![Authoritative action pipeline](./diagrams/action-pipeline.png)
+- **Client → Server (`C2S`):** `fleetReady`, `astrogation`, `surrender`, `ordnance`, `emplaceBase`, `skipOrdnance`, `beginCombat`, `combat`, `combatSingle`, `endCombat`, `skipCombat`, `logistics`, `skipLogistics`, `rematch`, `chat`, `ping`.
+- **Server → Client (`S2C`):** `welcome`, `spectatorWelcome`, `matchFound`, `gameStart`, `movementResult`, `combatResult`, `combatSingleResult`, `stateUpdate`, `gameOver`, `rematchPending`, `chat`, `error`, `actionAccepted`, `actionRejected`, `pong`, `opponentStatus`.
 
-### Client → Server (C2S)
-
-```typescript
-type C2S =
-  | { type: 'fleetReady'; purchases: FleetPurchase[] }
-  | { type: 'astrogation'; orders: AstrogationOrder[] }
-  | { type: 'surrender'; shipIds: string[] }
-  | { type: 'ordnance'; launches: OrdnanceLaunch[] }
-  | { type: 'emplaceBase'; emplacements: OrbitalBaseEmplacement[] }
-  | { type: 'skipOrdnance' }
-  | { type: 'beginCombat' }
-  | { type: 'combat'; attacks: CombatAttack[] }
-  | { type: 'combatSingle'; attack: CombatAttack }
-  | { type: 'endCombat' }
-  | { type: 'skipCombat' }
-  | { type: 'logistics'; transfers: TransferOrder[] }
-  | { type: 'skipLogistics' }
-  | { type: 'rematch' }
-  | { type: 'chat'; text: string }
-  | { type: 'ping'; t: number };
-
-type FleetPurchase =
-  | { kind: 'ship'; shipType: PurchasableShipType }
-  | { kind: 'orbitalBaseCargo' };
-```
-
-All messages are discriminated unions validated at the protocol boundary. Chat payloads are trimmed before validation; blank post-trim messages are rejected.
-
-### Server → Client (S2C)
-
-```typescript
-type S2C =
-  | { type: 'welcome'; playerId: number; code: string; playerToken: string }
-  | { type: 'spectatorWelcome'; code: string }
-  | { type: 'matchFound' }
-  | { type: 'gameStart'; state: GameState }
-  | {
-      type: 'movementResult';
-      movements: ShipMovement[];
-      ordnanceMovements: OrdnanceMovement[];
-      events: MovementEvent[];
-      state: GameState;
-    }
-  | { type: 'combatResult'; results: CombatResult[]; state: GameState }
-  | { type: 'combatSingleResult'; result: CombatResult; state: GameState }
-  | {
-      type: 'stateUpdate';
-      state: GameState;
-      transferEvents?: LogisticsTransferLogEvent[];
-    }
-  | { type: 'gameOver'; winner: number; reason: string }
-  | { type: 'rematchPending' }
-  | { type: 'chat'; playerId: number; text: string }
-  | { type: 'error'; message: string; code?: ErrorCode }
-  | { type: 'actionAccepted'; guardStatus: 'inSync' | 'stalePhaseForgiven'; ... }
-  | { type: 'actionRejected'; reason: ActionRejectionReason; state: GameState; ... }
-  | { type: 'pong'; t: number }
-  | { type: 'opponentStatus'; status: 'disconnected' | 'reconnected'; graceDeadlineMs?: number };
-```
-
-Every state-mutating action produces exactly one state-bearing S2C message (`gameStart`, `stateUpdate`, `movementResult`, `combatResult`, or `combatSingleResult`). Clients replace local state wholesale on receipt — no delta patching. `gameOver` is sent *after* the terminal state-bearing message.
-
-For hidden-information scenarios (like Escape), the server applies `filterStateForPlayer` before send — see the Viewer-Aware Filtering pattern in [patterns/protocol-and-persistence.md](../patterns/protocol-and-persistence.md).
+Every state-mutating action emits exactly one state-bearing `S2C` message (`gameStart`, `stateUpdate`, `movementResult`, `combatResult`, or `combatSingleResult`). Clients replace local state wholesale rather than delta-patching. Hidden-identity fields (`Ship.identity.hasFugitives`) are stripped per viewer via `filterStateForPlayer()` before send.
 
 ## Game State
 
-```typescript
-interface GameState {
-  schemaVersion?: number;
-  gameId: string;                          // stable per-match ID (e.g. "ROOM1-m2")
-  scenario: string;
-  scenarioRules: ScenarioRules;
-  escapeMoralVictoryAchieved: boolean;
-  turnNumber: number;
-  phase: Phase;
-  activePlayer: number;                    // 0 | 1
-  ships: Ship[];
-  ordnance: Ordnance[];
-  pendingAstrogationOrders: AstrogationOrder[] | null;
-  pendingAsteroidHazards: AsteroidHazard[];
-  destroyedAsteroids: string[];            // hexKey[] — removed by nukes
-  destroyedBases: string[];                // hexKey[] — destroyed by nukes
-  combatTargetedThisPhase?: string[];      // sequential combat target keys
-  combatAttackGroupsThisPhase?: {
-    attackerIds: string[];
-    targetHexKey: string;
-    targetType: 'ship';
-    maxStrength: number;
-    allocatedStrength: number;
-  }[];
-  players: [PlayerState, PlayerState];
-  outcome: { winner: number; reason: string } | null;
-}
+- **`GameState`** (`src/shared/types/domain.ts`): `schemaVersion`, `gameId`, `scenario`, `scenarioRules`, `turnNumber`, `phase` (`waiting | fleetBuilding | astrogation | ordnance | logistics | combat | gameOver`), `activePlayer`, `ships[]`, `ordnance[]`, `pendingAsteroidHazards[]`, `destroyedAsteroids[]`, `destroyedBases[]`, `combatTargetedThisPhase`, `combatAttackGroupsThisPhase`, `players: [PlayerState, PlayerState]`, `outcome`.
+- **`Ship`** (`src/shared/types/domain.ts`): `id`, `type`, `owner`, `originalOwner`, `position`, `velocity`, `fuel`, `cargoUsed`, `lifecycle` (`active | landed | destroyed`), `control` (`own | captured | surrendered`), `detected`, `heroismAvailable`, `overloadUsed`, `baseStatus`, `identity`, `pendingGravityEffects`, `damage.disabledTurns` (≥ 6 = eliminated).
 
-interface Ship {
-  id: string;
-  type: string;                            // key into SHIP_STATS
-  owner: number;                           // 0 | 1
-  originalOwner: number;                   // pre-capture owner
-  position: HexCoord;
-  lastMovementPath?: HexCoord[];
-  velocity: HexVec;                        // (dq, dr) per turn
-  fuel: number;
-  cargoUsed: number;                       // mass of ordnance consumed
-  nukesLaunchedSinceResupply: number;
-  resuppliedThisTurn: boolean;
-  lifecycle: 'active' | 'landed' | 'destroyed';
-  control: 'own' | 'captured' | 'surrendered';
-  detected: boolean;
-  heroismAvailable: boolean;
-  overloadUsed: boolean;
-  baseStatus?: 'carryingBase' | 'emplaced';
-  identity?: {                             // hidden-identity scenarios only
-    hasFugitives: boolean;                 // stripped for unrevealed opponents
-    revealed: boolean;
-  };
-  pendingGravityEffects?: GravityEffect[];
-  damage: { disabledTurns: number };       // 0 = operational, ≥ 6 = eliminated
-}
+### Scenario Definition
 
-interface PlayerState {
-  connected: boolean;
-  ready: boolean;
-  targetBody: string;                      // '' if none
-  homeBody: string;
-  bases: string[];                         // hexKey[] of controlled bases
-  escapeWins: boolean;
-}
-
-type Phase =
-  | 'waiting'
-  | 'fleetBuilding'
-  | 'astrogation'
-  | 'ordnance'
-  | 'logistics'
-  | 'combat'
-  | 'gameOver';
-```
+- **`ScenarioDefinition` & `ScenarioRules`** (`src/shared/types/scenario.ts`, populated in `src/shared/scenario-definitions.ts`): permissive defaults — omitted rule flags mean standard mechanics apply; `deriveCapabilities()` (`src/shared/scenario-capabilities.ts`) normalizes feature gates.
+- **`SolarSystemMap`** (`src/shared/map-data.ts`): generated in TypeScript from body/ring definitions into `Map<HexKey, MapHex>` (`space | asteroid | planetSurface | sunSurface`, optional `gravity`, `base`, `body`).
 
 ## Hex Math
 
-Axial coordinates (`q`, `r`) with standard flat-top orientation. The 6 directions:
+Flat-top axial coordinates (`q`, `r`) in `src/shared/hex.ts`:
 
-```typescript
-interface HexCoord { q: number; r: number }
-interface HexVec   { dq: number; dr: number }
+| Index | Direction | `(dq, dr)` |
+| --- | --- | --- |
+| `0` | E | `(+1, 0)` |
+| `1` | NE | `(+1, -1)` |
+| `2` | NW | `(0, -1)` |
+| `3` | W | `(-1, 0)` |
+| `4` | SW | `(-1, +1)` |
+| `5` | SE | `(0, +1)` |
 
-const HEX_DIRECTIONS: HexVec[] = [
-  { dq: +1, dr:  0 },   // E
-  { dq: +1, dr: -1 },   // NE
-  { dq:  0, dr: -1 },   // NW
-  { dq: -1, dr:  0 },   // W
-  { dq: -1, dr: +1 },   // SW
-  { dq:  0, dr: +1 },   // SE
-];
-
-// Core primitives (src/shared/hex.ts):
-hexDistance(a, b): number         // hexes between two points (max(|dq|, |dr|, |dq+dr|))
-hexLineDraw(a, b): HexCoord[]     // hexes along a straight line (course, LOS)
-hexNeighbors(h):    HexCoord[]    // 6 adjacent hexes
-hexToPixel(h):      PixelCoord    // hex → screen position (flat-top)
-pixelToHex(x, y):   HexCoord      // screen tap / click → nearest hex
-hexAdd(h, v):       HexCoord
-hexSubtract(a, b):  HexVec
-hexKey({ q, r }):   HexKey        // branded "q,r" string for Map/Set keys
-```
-
-For a good intro to the underlying math, see Red Blob Games' [Hexagonal Grids](https://www.redblobgames.com/grids/hexagons/) guide.
+Key primitives: `hexDistance`, `hexLineDraw`, `hexNeighbors`, `hexToPixel`, `pixelToHex`, `hexAdd`, `hexSubtract`, `hexKey` (branded `"q,r"`).
 
 ### Vector Movement Algorithm
 
-```
-computeCourse(ship, burn, map):
-  1. predicted = ship.position + ship.velocity          // coast target
-  2. predicted += burn.direction                        // 1 fuel per hex (optional)
-     predicted += burn.direction2                       // overload: 2 fuel total, warships only
-  3. path = hexLineDraw(ship.position, predicted)       // trace current move
-  4. for each hex in path:
-       if map.isGravityHex(hex):
-         if map.isWeakGravity(hex) && isFirstWeakGravity && playerIgnores:
-           continue
-         predicted += map.getGravityDirection(hex)      // deferred — applied NEXT turn
-  5. finalPath = hexLineDraw(ship.position, predicted)  // recompute with gravity
-  6. newVelocity = predicted - ship.position
-
-  return { destination: predicted, path: finalPath, newVelocity }
-```
-
-Gravity applies on the turn *after* the ship enters a gravity hex — `pendingGravityEffects` on `Ship` tracks which deflections are queued.
-
-## Scenario Definition
-
-```typescript
-interface ScenarioDefinition {
-  name: string;
-  description: string;
-  players: ScenarioPlayer[];
-  rules?: ScenarioRules;
-  startingPlayer?: 0 | 1;
-  startingCredits?: number | [number, number];
-  availableFleetPurchases?: string[];
-}
-
-interface ScenarioPlayer {
-  ships: ScenarioShip[];
-  targetBody: string;                      // '' if none
-  homeBody: string;
-  bases?: HexCoord[];
-  escapeWins: boolean;
-  hiddenIdentity?: boolean;
-}
-
-interface ScenarioRules {
-  allowedOrdnanceTypes?: Ordnance['type'][];
-  availableFleetPurchases?: string[];
-  planetaryDefenseEnabled?: boolean;
-  hiddenIdentityInspection?: boolean;
-  escapeEdge?: 'any' | 'north';
-  combatDisabled?: boolean;
-  checkpointBodies?: string[];
-  randomizeStartingPlayer?: boolean;
-  sharedBases?: string[];
-  logisticsEnabled?: boolean;
-  passengerRescueEnabled?: boolean;
-  targetWinRequiresPassengers?: boolean;
-  reinforcements?: Reinforcement[];
-  fleetConversion?: FleetConversion;
-  aiConfigOverrides?: Partial<AIDifficultyConfig>;
-}
-```
-
-Defaults are permissive — omitting a field means the feature is enabled. The pattern is walked through in [patterns/scenarios-and-config.md](../patterns/scenarios-and-config.md).
-
-## Map Data
-
-The solar-system map is generated from TypeScript body definitions (`src/shared/map-data.ts`), not a JSON asset. Each hex becomes a `MapHex` keyed by hex coordinate in the generated map:
-
-```typescript
-interface MapHex {
-  terrain: 'space' | 'asteroid' | 'planetSurface' | 'sunSurface';
-  gravity?: {
-    direction: number;                     // hex direction index 0..5
-    bodyName: string;                      // owning body
-    strength: 'full' | 'weak';
-  };
-  base?: {
-    name: string;
-    bodyName: string;                      // owning body
-  };
-  body?: {
-    name: string;
-    destructive: boolean;                  // Sol / large bodies destroy on contact
-  };
-}
-```
-
-`buildSolarSystemMap()` produces a `SolarSystemMap` (hex map, celestial-body list, bounds) used at engine entry. See [patterns/scenarios-and-config.md#data-driven-solar-system-map](../patterns/scenarios-and-config.md#data-driven-solar-system-map).
+`computeCourse(ship, burn, map)` in `src/shared/movement.ts` projects `predicted = position + velocity + burn (+ overload)`, traces `hexLineDraw`, records entered gravity hexes into `pendingGravityEffects` (optional for a single weak moon hex; mandatory on two consecutive weak hexes from the same body), and applies queued gravity deflections on the *next* turn.
 
 ## Error Model
 
-S2C `error` messages carry an optional `ErrorCode` (`src/shared/types/domain.ts`):
+`S2C` `error` frames carry an optional `ErrorCode` (`src/shared/types/domain.ts`):
 
-```typescript
-enum ErrorCode {
-  INVALID_PHASE, NOT_YOUR_TURN,            // timing
-  INVALID_SHIP, INVALID_TARGET, INVALID_SELECTION,  // reference
-  INVALID_INPUT,                           // input shape
-  NOT_ALLOWED, INVALID_PLAYER,             // authorization
-  RESOURCE_LIMIT,                          // resources
-  STATE_CONFLICT,                          // consistency
-  ROOM_NOT_FOUND, ROOM_FULL,               // room lifecycle
-  GAME_IN_PROGRESS, GAME_COMPLETED,        // match lifecycle
-}
-```
+- **Timing:** `INVALID_PHASE`, `NOT_YOUR_TURN`
+- **Reference / Input:** `INVALID_SHIP`, `INVALID_TARGET`, `INVALID_SELECTION`, `INVALID_INPUT`
+- **Auth / Limits / Consistency:** `NOT_ALLOWED`, `INVALID_PLAYER`, `RESOURCE_LIMIT`, `STATE_CONFLICT`
+- **Room / Match:** `ROOM_NOT_FOUND`, `ROOM_FULL`, `GAME_IN_PROGRESS`, `GAME_COMPLETED`
 
-Rate-limit closures use WebSocket close code 1008 (not an `error` message). Multi-stage validation is walked through in [patterns/type-system-and-validation.md](../patterns/type-system-and-validation.md).
-
-## Further Reading
-
-- [SPEC.md](./SPEC.md) — gameplay rules and scenarios
-- [ARCHITECTURE.md](./ARCHITECTURE.md) — module inventory and data flow
-- [SECURITY.md](./SECURITY.md) — rate limits, auth, abuse controls
-- [AGENT_SPEC.md](../AGENT_SPEC.md) — agent-specific observation / action model on top of this protocol
-- [patterns/protocol-and-persistence.md](../patterns/protocol-and-persistence.md) — why the wire format looks like this
+Post-upgrade WebSocket rate-limit violations close the socket with code `1008`.

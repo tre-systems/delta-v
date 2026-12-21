@@ -13,7 +13,7 @@ import {
 } from './combat';
 import type { GameCommand } from './commands';
 import { resolveAstrogationClick, resolveOrdnanceClick } from './input';
-import type { InteractionMode } from './interaction-fsm';
+import type { InteractionMode } from './phase';
 import type {
   AstrogationPlanningSnapshot,
   CombatPlanningSnapshot,
@@ -39,7 +39,6 @@ const interpretCombatClick = (
     playerId,
     hex,
     map,
-    planning.queuedAttacks,
     planning.combatTargetId,
   );
 

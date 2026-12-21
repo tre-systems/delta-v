@@ -1,9 +1,58 @@
-import { isValidScenario, SCENARIOS } from '../../shared/map-data';
+import {
+  isValidScenario,
+  SCENARIOS,
+  type ScenarioKey,
+} from '../../shared/map-data';
 import type { GameState, PlayerId } from '../../shared/types/domain';
 import { byId, hide, listen, show, text } from '../dom';
 import { getObjective } from '../game/hud-view-model';
 import { createDisposalScope, effect, signal, withScope } from '../reactive';
-import { getScenarioBriefingCopy } from './scenario-briefing-copy';
+
+interface AsymmetricBriefing {
+  readonly seats: readonly [string, string];
+}
+
+const BRIEFING_BY_SCENARIO: Partial<Record<ScenarioKey, AsymmetricBriefing>> = {
+  convoy: {
+    seats: [
+      "Escort the colonist liner and tanker from Mars to Venus. Land a ship carrying passengers to win — the pirates will hunt the liner the moment it leaves Mars's gravity well.",
+      'Hunt the colonist convoy as it tries to break out of Mars for Venus. Destroy the liner before any colonists reach safety; the escort frigate is the only thing standing in your way.',
+    ],
+  },
+  evacuation: {
+    seats: [
+      'Evacuate survivors from Luna to Terra. The transport carries the colonists; corvette and frigate escorts must keep it alive long enough to land. The carrier is everything — lose it and the mission fails.',
+      'A crowded transport is fleeing Luna for Terra. Cut it off — destroy the carrier or kill every colonist aboard before any reach Terra.',
+    ],
+  },
+  escape: {
+    seats: [
+      'Three pilgrim transports are breaking out of Terra. One carries the fugitives — keep the ★ ship hidden in the formation and fly it off the north map edge to escape. Decoy transports cannot win by escaping alone.',
+      'Three transports are trying to flee Terra. One carries the fugitives. Inspect, capture, or destroy the fugitive ship before it escapes off the map edge; the other transports are decoys.',
+    ],
+  },
+  blockade: {
+    seats: [
+      'Slip the packet ship past the corvette and land it on Mars. You start with a head-start velocity — keep your speed up rather than fight; a corvette will outgun the packet in a straight exchange.',
+      'A packet ship is trying to break through to Mars. Intercept it before it can land. The packet starts faster than you do, so you need to maneuver into its path or shoot through the cone.',
+    ],
+  },
+};
+
+export const getScenarioBriefingCopy = (
+  scenario: ScenarioKey,
+  playerId: PlayerId,
+): string | null => {
+  const briefing = BRIEFING_BY_SCENARIO[scenario];
+  if (!briefing) {
+    return null;
+  }
+  return briefing.seats[playerId] ?? null;
+};
+
+export const asymmetricBriefingScenarioKeysForTest =
+  (): readonly ScenarioKey[] =>
+    Object.keys(BRIEFING_BY_SCENARIO) as ScenarioKey[];
 
 export interface ScenarioBriefingView {
   show: (

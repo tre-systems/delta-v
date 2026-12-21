@@ -5,7 +5,6 @@ import {
   type PublicPlayerProfile,
 } from '../../shared/player';
 import { byId, cls, hide, listen, setTrustedHTML, show, text } from '../dom';
-import { isClientFeatureEnabled } from '../feature-flags';
 import {
   type ClaimNameResult,
   fetchPlayerRank,
@@ -17,7 +16,7 @@ import {
   restoreRecoveryCode,
   revokeRecoveryCode,
 } from '../leaderboard/api';
-import { TOAST, toastJoinInvalidCode } from '../messages/toasts';
+import { TOAST, toastJoinInvalidCode } from '../messages';
 import {
   createDisposalScope,
   effect,
@@ -201,7 +200,6 @@ export const createLobbyView = (deps: LobbyViewDeps): LobbyView => {
   ) as HTMLElement | null;
   let copyLinkResetTimer: number | null = null;
   let copySpectateResetTimer: number | null = null;
-  const spectatorModeEnabled = isClientFeatureEnabled('spectatorMode');
 
   const clearCopyLinkResetTimer = () => {
     if (copyLinkResetTimer === null) {
@@ -982,28 +980,24 @@ export const createLobbyView = (deps: LobbyViewDeps): LobbyView => {
         .catch(() => {});
     });
 
-    if (spectatorModeEnabled) {
-      listen(copySpectateBtn, 'click', () => {
-        const code = gameCodeEl.textContent ?? '';
-        const url = `${window.location.origin}/?code=${code}&viewer=spectator`;
-        const copyText =
-          deps.copyText ?? ((t: string) => navigator.clipboard?.writeText(t));
-        const copyPromise = copyText(url);
+    listen(copySpectateBtn, 'click', () => {
+      const code = gameCodeEl.textContent ?? '';
+      const url = `${window.location.origin}/?code=${code}&viewer=spectator`;
+      const copyText =
+        deps.copyText ?? ((t: string) => navigator.clipboard?.writeText(t));
+      const copyPromise = copyText(url);
 
-        void copyPromise
-          ?.then(() => {
-            copySpectateTextSignal.value = 'Copied!';
-            clearCopySpectateResetTimer();
-            copySpectateResetTimer = window.setTimeout(() => {
-              copySpectateTextSignal.value = 'Copy Observer Link (view-only)';
-              copySpectateResetTimer = null;
-            }, 2000);
-          })
-          .catch(() => {});
-      });
-    } else {
-      hide(copySpectateBtn);
-    }
+      void copyPromise
+        ?.then(() => {
+          copySpectateTextSignal.value = 'Copied!';
+          clearCopySpectateResetTimer();
+          copySpectateResetTimer = window.setTimeout(() => {
+            copySpectateTextSignal.value = 'Copy Observer Link (view-only)';
+            copySpectateResetTimer = null;
+          }, 2000);
+        })
+        .catch(() => {});
+    });
 
     effect(() => {
       const loadingKind = loadingSignal.value;
@@ -1134,9 +1128,7 @@ export const createLobbyView = (deps: LobbyViewDeps): LobbyView => {
 
       if (copy.showCopyActions) {
         show(copyBtn, 'inline-flex');
-        if (spectatorModeEnabled) {
-          show(copySpectateBtn, 'inline-flex');
-        }
+        show(copySpectateBtn, 'inline-flex');
         if (waitingShareHintEl) {
           waitingShareHintEl.removeAttribute('hidden');
           waitingShareHintEl.style.display =
@@ -1198,9 +1190,7 @@ export const createLobbyView = (deps: LobbyViewDeps): LobbyView => {
     }
 
     text(copyBtn, copyButtonTextSignal);
-    if (spectatorModeEnabled) {
-      text(copySpectateBtn, copySpectateTextSignal);
-    }
+    text(copySpectateBtn, copySpectateTextSignal);
   });
 
   const selectCodeInput = (): void => {

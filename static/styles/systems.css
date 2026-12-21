@@ -266,7 +266,6 @@
 /* Logging Color Refinement */
 .log-enemy { color: var(--danger); }
 .log-env { color: var(--accent); }
-.log-obj { color: var(--warning); }
 
 @media (prefers-contrast: more) {
   #phaseAlert {

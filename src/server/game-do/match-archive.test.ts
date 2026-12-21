@@ -143,57 +143,6 @@ describe('match archival', () => {
     expect(await storage.get('checkpoint:ARC-m1')).toBeUndefined();
   });
 
-  it('persists match_coached flag when /coach was used', async () => {
-    const storage = new MockStorage() as unknown as DurableObjectStorage;
-    const r2 = createMockR2();
-    const db = createMockDb();
-    const map = buildSolarSystemMap();
-    const state = createGameOrThrow(
-      SCENARIOS.duel,
-      map,
-      asGameId('COACH-m1'),
-      findBaseHex,
-    );
-    state.phase = 'gameOver';
-    state.outcome = { winner: 1, reason: 'Reached objective' };
-
-    await appendEnvelopedEvents(storage, asGameId('COACH-m1'), null, {
-      type: 'gameCreated',
-      scenario: 'Duel',
-      turn: 1,
-      phase: 'astrogation',
-      matchSeed: 0,
-    });
-    // Simulate a prior /coach: setCoachDirective stores matchCoached=true.
-    await storage.put('matchCoached', true);
-
-    await archiveCompletedMatch(
-      storage,
-      r2 as unknown as R2Bucket,
-      db as unknown as D1Database,
-      state,
-      'COACHROOM',
-    );
-
-    expect(db.bind).toHaveBeenCalledWith(
-      'COACH-m1',
-      'COACHROOM',
-      'duel',
-      1,
-      'Reached objective',
-      state.turnNumber,
-      expect.any(Number),
-      expect.any(Number),
-      1, // match_coached: truthy when isMatchCoached returned true
-      0, // official_bot_match: still false here
-      null,
-      null,
-      null,
-      0, // public_visible: hidden — no snapshots saved
-      JSON.stringify(['unidentified_participants']),
-    );
-  });
-
   it('persists official_bot_match when the stable official bot was seated', async () => {
     const storage = new MockStorage() as unknown as DurableObjectStorage;
     const r2 = createMockR2();

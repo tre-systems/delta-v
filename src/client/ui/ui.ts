@@ -1,31 +1,30 @@
 import type { GameState, PlayerId } from '../../shared/types/domain';
 import { byId, listen } from '../dom';
 import {
+  type ClientState,
   deriveInteractionMode,
   type InteractionMode,
-} from '../game/interaction-fsm';
-import type { ClientState } from '../game/phase';
+} from '../game/phase';
 import type { PlayerProfileService } from '../game/player-profile-service';
 import type { SessionTokenService } from '../game/session-token-service';
 import type { ReadonlySignal } from '../reactive';
 import { createDisposalScope, effect, signal, withScope } from '../reactive';
 import { rotateAnonId } from '../telemetry';
 import { MOBILE_BREAKPOINT_PX } from '../ui-breakpoints';
-import { bindStaticButtonEvents } from './button-events';
-import { composeDisposers } from './dispose-group';
-import type { UIEvent } from './events';
+import { bindStaticButtonEvents, type UIEvent } from './events';
 import { createFleetBuildingView } from './fleet-building-view';
 import { createGameLogView } from './game-log-view';
 import { createHUDChromeView } from './hud-chrome-view';
-import { applyHudLayoutMetrics, clearHudLayoutMetrics } from './layout-metrics';
-import { createLayoutSync } from './layout-sync';
+import {
+  applyHudLayoutMetrics,
+  clearHudLayoutMetrics,
+  createLayoutSync,
+} from './layout';
 import { createLobbyView, type LobbyView } from './lobby-view';
-import { createOverlayStateStore } from './overlay-state';
-import { createOverlayView } from './overlay-view';
+import { createOverlayStateStore, createOverlayView } from './overlay-view';
 import { createScenarioBriefingView } from './scenario-briefing-view';
-import { mapInteractionModeToUIScreenMode } from './screens';
+import { applyUIVisibility, mapInteractionModeToUIScreenMode } from './screens';
 import { createShipListView } from './ship-list-view';
-import { applyUIVisibility } from './visibility';
 
 const HUD_MODES: ReadonlySet<InteractionMode> = new Set<InteractionMode>([
   'astrogation',
@@ -145,17 +144,13 @@ export const createUIManager = (deps: UIManagerDeps) => {
     onlineSignal: deps.onlineSignal,
   });
 
-  scope.add(
-    composeDisposers(
-      () => fleetBuildingView.dispose(),
-      () => log.dispose(),
-      () => hudChromeView.dispose(),
-      () => lobbyView.dispose(),
-      () => overlay.dispose(),
-      () => scenarioBriefingView.dispose(),
-      () => shipListView.dispose(),
-    ),
-  );
+  scope.add(() => fleetBuildingView.dispose());
+  scope.add(() => log.dispose());
+  scope.add(() => hudChromeView.dispose());
+  scope.add(() => lobbyView.dispose());
+  scope.add(() => overlay.dispose());
+  scope.add(() => scenarioBriefingView.dispose());
+  scope.add(() => shipListView.dispose());
 
   let isMobile = mobileQuery.matches;
 

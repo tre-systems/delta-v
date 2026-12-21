@@ -18,7 +18,6 @@ describe('GAME_STATE_ACTION_TYPES registry', () => {
     const map = buildSolarSystemMap();
     const handlers = createGameStateActionHandlers({
       map,
-      getScenario: async () => SCENARIOS.duel,
       getActionRng: async () => () => 0.5,
       publishStateChange: vi.fn().mockResolvedValue(undefined),
     });
@@ -32,7 +31,6 @@ describe('GAME_STATE_ACTION_TYPES registry', () => {
     const map = buildSolarSystemMap();
     const handlers = createGameStateActionHandlers({
       map,
-      getScenario: async () => SCENARIOS.biplanetary,
       getActionRng: async () => () => 0.5,
       publishStateChange: vi.fn().mockResolvedValue(undefined),
     });
@@ -68,7 +66,6 @@ describe('GAME_STATE_ACTION_TYPES registry', () => {
     const map = buildSolarSystemMap();
     const handlers = createGameStateActionHandlers({
       map,
-      getScenario: async () => SCENARIOS.biplanetary,
       getActionRng: async () => () => 0.5,
       publishStateChange: vi.fn().mockResolvedValue(undefined),
     });

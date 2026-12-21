@@ -7,7 +7,6 @@ import {
   combatTargetKey,
 } from '../../shared/ids';
 import type {
-  CombatAttack,
   GameState,
   Ordnance,
   PlayerState,
@@ -27,7 +26,6 @@ import {
   getCombatTargetAtHex,
   getLegalCombatAttackers,
   getReusableCombatGroup,
-  hasSplitFireOptions,
   hasVisibleCombatTargets,
   listCycleableCombatTargets,
   toggleCombatAttackerSelection,
@@ -130,44 +128,6 @@ const map: SolarSystemMap = {
 };
 
 describe('game client combat helpers', () => {
-  it('reuses a split-fire group against another target in the same hex', () => {
-    const state = createState();
-    const attackerB = state.ships.find((ship) => ship.id === 'b');
-    expect(attackerB).toBeDefined();
-    if (!attackerB) return;
-    attackerB.position = { q: 0, r: 0 };
-    const queuedAttacks: CombatAttack[] = [
-      {
-        attackerIds: [asShipId('a'), asShipId('b')],
-        targetId: asShipId('x'),
-        targetType: 'ship',
-        attackStrength: 3,
-      },
-    ];
-
-    expect(getReusableCombatGroup(state, 0, queuedAttacks, 'y')).toEqual({
-      attackerIds: [asShipId('a'), asShipId('b')],
-      remainingStrength: 3,
-    });
-
-    expect(hasSplitFireOptions(state, 0, queuedAttacks)).toBe(true);
-  });
-
-  it('does not reuse a split-fire group when attackers are not stacked', () => {
-    const state = createState();
-    const queuedAttacks: CombatAttack[] = [
-      {
-        attackerIds: [asShipId('a'), asShipId('b')],
-        targetId: asShipId('x'),
-        targetType: 'ship',
-        attackStrength: 3,
-      },
-    ];
-
-    expect(getReusableCombatGroup(state, 0, queuedAttacks, 'y')).toBeNull();
-    expect(hasSplitFireOptions(state, 0, queuedAttacks)).toBe(false);
-  });
-
   it('reuses a sequential split-fire group recorded by the engine', () => {
     const state = createState({
       combatAttackGroupsThisPhase: [
@@ -182,11 +142,11 @@ describe('game client combat helpers', () => {
       combatTargetedThisPhase: [combatTargetKey('ship', asShipId('x'))],
     });
 
-    expect(getReusableCombatGroup(state, 0, [], 'y')).toEqual({
+    expect(getReusableCombatGroup(state, 0, 'y')).toEqual({
       attackerIds: [asShipId('a')],
       remainingStrength: 2,
     });
-    expect(getCombatTargetAtHex(state, 0, { q: 1, r: 0 }, map, [])).toEqual({
+    expect(getCombatTargetAtHex(state, 0, { q: 1, r: 0 }, map)).toEqual({
       targetId: asShipId('y'),
       targetType: 'ship',
     });
@@ -204,7 +164,6 @@ describe('game client combat helpers', () => {
           combatTargetType: 'ship',
           combatAttackerIds: ['a'],
           combatAttackStrength: 99,
-          queuedAttacks: [],
         },
         map,
       ),
@@ -228,7 +187,6 @@ describe('game client combat helpers', () => {
           combatTargetType: 'ship',
           combatAttackerIds: [],
           combatAttackStrength: null,
-          queuedAttacks: [],
         },
         map,
         'b',
@@ -255,7 +213,6 @@ describe('game client combat helpers', () => {
           combatTargetType: 'ordnance',
           combatAttackerIds: [],
           combatAttackStrength: null,
-          queuedAttacks: [],
         },
         map,
       ),
@@ -267,52 +224,34 @@ describe('game client combat helpers', () => {
     });
   });
 
-  it('counts only uncommitted attackers and computes selected strength', () => {
+  it('counts only unfired attackers and computes selected strength', () => {
     const state = createState();
-    const queuedAttacks: CombatAttack[] = [
-      {
-        attackerIds: [asShipId('a')],
-        targetId: asShipId('x'),
-        targetType: 'ship',
-        attackStrength: 4,
-      },
-    ];
+    state.ships[0].firedThisPhase = true;
 
-    expect(countRemainingCombatAttackers(state, 0, queuedAttacks)).toBe(1);
+    expect(countRemainingCombatAttackers(state, 0)).toBe(1);
 
     expect(getAttackStrengthForSelection(state, ['a', 'b'])).toBe(6);
   });
 
-  it('finds clickable attackers and targets while ignoring queued ships', () => {
+  it('finds clickable attackers and targets while ignoring already-targeted ships', () => {
     const state = createState({
       ordnance: [createOrdnance({ position: { q: 2, r: 0 } })],
     });
-    const queuedAttacks: CombatAttack[] = [
-      {
-        attackerIds: [asShipId('a')],
-        targetId: asShipId('x'),
-        targetType: 'ship',
-        attackStrength: 4,
-      },
-    ];
 
     expect(getCombatAttackerIdAtHex(state, 0, { q: 0, r: 1 })).toBe('b');
 
-    expect(
-      getCombatTargetAtHex(state, 0, { q: 2, r: 0 }, map, queuedAttacks),
-    ).toEqual({
+    expect(getCombatTargetAtHex(state, 0, { q: 2, r: 0 }, map)).toEqual({
       targetId: asOrdnanceId('ord-0'),
       targetType: 'ordnance',
     });
 
-    expect(getCombatTargetAtHex(state, 0, { q: 1, r: 0 }, map, [])).toEqual({
+    expect(getCombatTargetAtHex(state, 0, { q: 1, r: 0 }, map)).toEqual({
       targetId: asShipId('x'),
       targetType: 'ship',
     });
 
-    expect(
-      getCombatTargetAtHex(state, 0, { q: 1, r: 0 }, map, queuedAttacks),
-    ).not.toEqual({
+    state.combatTargetedThisPhase = [combatTargetKey('ship', asShipId('x'))];
+    expect(getCombatTargetAtHex(state, 0, { q: 1, r: 0 }, map)).not.toEqual({
       targetId: asShipId('x'),
       targetType: 'ship',
     });
@@ -343,8 +282,8 @@ describe('game client combat helpers', () => {
       ],
     });
 
-    expect(getCombatTargetAtHex(state, 0, { q: 1, r: 0 }, map, [])).toBeNull();
-    expect(getCombatTargetAtHex(state, 0, { q: 2, r: 0 }, map, [])).toBeNull();
+    expect(getCombatTargetAtHex(state, 0, { q: 1, r: 0 }, map)).toBeNull();
+    expect(getCombatTargetAtHex(state, 0, { q: 2, r: 0 }, map)).toBeNull();
     expect(hasVisibleCombatTargets(state, 0, map)).toBe(false);
   });
 
@@ -382,7 +321,7 @@ describe('game client combat helpers', () => {
     });
 
     expect(
-      getCombatTargetAtHex(state, 0, { q: 2, r: 0 }, blockedMap, []),
+      getCombatTargetAtHex(state, 0, { q: 2, r: 0 }, blockedMap),
     ).toBeNull();
   });
 
@@ -422,19 +361,17 @@ describe('game client combat helpers', () => {
   });
 
   it('creates and clears combat target plans from reusable or legal groups', () => {
-    const state = createState();
-    const attackerB = state.ships.find((ship) => ship.id === 'b');
-    expect(attackerB).toBeDefined();
-    if (!attackerB) return;
-    attackerB.position = { q: 0, r: 0 };
-    const queuedAttacks: CombatAttack[] = [
-      {
-        attackerIds: [asShipId('a'), asShipId('b')],
-        targetId: asShipId('x'),
-        targetType: 'ship',
-        attackStrength: 3,
-      },
-    ];
+    const state = createState({
+      combatAttackGroupsThisPhase: [
+        {
+          attackerIds: [asShipId('a'), asShipId('b')],
+          targetHexKey: hexKey({ q: 1, r: 0 }),
+          targetType: 'ship',
+          maxStrength: 6,
+          allocatedStrength: 3,
+        },
+      ],
+    });
 
     expect(
       createCombatTargetPlan(
@@ -446,7 +383,6 @@ describe('game client combat helpers', () => {
           combatTargetType: null,
           combatAttackerIds: [],
           combatAttackStrength: null,
-          queuedAttacks,
         },
         'y',
         'ship',
@@ -474,18 +410,12 @@ describe('game client combat helpers', () => {
       combatTargetType: 'ship' as const,
       combatAttackerIds: ['a', 'b'],
       combatAttackStrength: 6,
-      queuedAttacks: [],
     };
 
     expect(
-      getLegalCombatAttackers(
-        state,
-        0,
-        planning.queuedAttacks,
-        'x',
-        'ship',
-        map,
-      ).map((ship) => ship.id),
+      getLegalCombatAttackers(state, 0, 'x', 'ship', map).map(
+        (ship) => ship.id,
+      ),
     ).toEqual(['a', 'b']);
 
     expect(
@@ -517,7 +447,7 @@ describe('game client combat helpers', () => {
 
   it('cycles keyboard combat targets in stable order', () => {
     const state = createState();
-    const targets = listCycleableCombatTargets(state, 0, [], map);
+    const targets = listCycleableCombatTargets(state, 0, map);
     expect(targets.map((entry) => entry.targetId)).toEqual([
       asShipId('x'),
       asShipId('y'),
@@ -529,7 +459,6 @@ describe('game client combat helpers', () => {
       combatTargetType: null as 'ship' | 'ordnance' | null,
       combatAttackerIds: [] as string[],
       combatAttackStrength: null as number | null,
-      queuedAttacks: [] as CombatAttack[],
     };
 
     const first = cycleCombatTargetPlan(state, 0, basePlanning, map, 1);
@@ -590,7 +519,6 @@ describe('game client combat helpers', () => {
       combatTargetType: 'ship' as const,
       combatAttackerIds: [asShipId('a')],
       combatAttackStrength: 4,
-      queuedAttacks: [] as CombatAttack[],
     };
 
     const next = cycleCombatAttackerPlan(state, 0, planning, map, 1);
@@ -607,32 +535,20 @@ describe('game client combat helpers', () => {
     const state = createState();
 
     expect(hasVisibleCombatTargets(state, 0, map)).toBe(true);
-    expect(findPreferredTarget(state, 0, 'b', [], map)).toEqual({
+    expect(findPreferredTarget(state, 0, 'b', map)).toEqual({
       targetId: asShipId('y'),
       targetType: 'ship',
     });
 
     const stateWithNuke = createState({
       ordnance: [createOrdnance({ position: { q: 0, r: 2 } })],
+      combatTargetedThisPhase: [
+        combatTargetKey('ship', asShipId('x')),
+        combatTargetKey('ship', asShipId('y')),
+      ],
     });
-    const queuedAttacks: CombatAttack[] = [
-      {
-        attackerIds: [asShipId('b')],
-        targetId: asShipId('x'),
-        targetType: 'ship',
-        attackStrength: 2,
-      },
-      {
-        attackerIds: [asShipId('a')],
-        targetId: asShipId('y'),
-        targetType: 'ship',
-        attackStrength: 4,
-      },
-    ];
 
-    expect(
-      findPreferredTarget(stateWithNuke, 0, 'b', queuedAttacks, map),
-    ).toEqual({
+    expect(findPreferredTarget(stateWithNuke, 0, 'b', map)).toEqual({
       targetId: asOrdnanceId('ord-0'),
       targetType: 'ordnance',
     });
@@ -666,7 +582,7 @@ describe('game client combat helpers', () => {
       ordnance: [],
     });
 
-    expect(findPreferredTarget(state, 0, 'a', [], map)).toEqual({
+    expect(findPreferredTarget(state, 0, 'a', map)).toEqual({
       targetId: asShipId('y'),
       targetType: 'ship',
     });
@@ -678,13 +594,13 @@ describe('getCombatTargetAtHex — stacked cycling', () => {
     const state = createState();
 
     // Default state has enemy 'x' and 'y' at (1,0)
-    const first = getCombatTargetAtHex(state, 0, { q: 1, r: 0 }, map, []);
+    const first = getCombatTargetAtHex(state, 0, { q: 1, r: 0 }, map);
     expect(first?.targetId).toBe('x');
 
-    const second = getCombatTargetAtHex(state, 0, { q: 1, r: 0 }, map, [], 'x');
+    const second = getCombatTargetAtHex(state, 0, { q: 1, r: 0 }, map, 'x');
     expect(second?.targetId).toBe('y');
 
-    const wrap = getCombatTargetAtHex(state, 0, { q: 1, r: 0 }, map, [], 'y');
+    const wrap = getCombatTargetAtHex(state, 0, { q: 1, r: 0 }, map, 'y');
     expect(wrap?.targetId).toBe('x');
   });
 });
@@ -702,7 +618,6 @@ describe('createCombatTargetPlan — explicit attacker selection', () => {
         combatTargetType: null,
         combatAttackerIds: [],
         combatAttackStrength: null,
-        queuedAttacks: [],
       },
       'x',
       'ship',

@@ -104,19 +104,9 @@ describe('game-client-ui-event-router', () => {
       command: { type: 'skipOrdnanceShip' },
     });
 
-    expect(resolveUIEventPlan({ type: 'confirmOrdnance' })).toEqual({
-      kind: 'command',
-      command: { type: 'confirmOrdnance' },
-    });
-
     expect(resolveUIEventPlan({ type: 'attack' })).toEqual({
       kind: 'command',
       command: { type: 'confirmSingleAttack' },
-    });
-
-    expect(resolveUIEventPlan({ type: 'fireAll' })).toEqual({
-      kind: 'command',
-      command: { type: 'fireAllAttacks' },
     });
 
     expect(resolveUIEventPlan({ type: 'skipCombat' })).toEqual({

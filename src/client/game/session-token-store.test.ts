@@ -10,7 +10,7 @@ import {
   saveTokenStore,
   setStoredPlayerToken,
   TOKEN_STORE_KEY,
-} from './session-token-store';
+} from './session-token-service';
 
 describe('game client session token store', () => {
   it('loads token store safely and falls back on invalid JSON', () => {

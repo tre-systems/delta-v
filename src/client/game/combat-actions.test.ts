@@ -12,7 +12,6 @@ import {
   autoSkipCombatIfNoTargets,
   type CombatActionDeps,
   confirmSingleAttack,
-  queueAttack,
 } from './combat-actions';
 import { createPlanningStore } from './planning';
 import type { GameTransport } from './transport';
@@ -278,18 +277,5 @@ describe('combat action helpers', () => {
     expect(deps.logText).toHaveBeenLastCalledWith(
       'Selected target is blocked or has no legal attackers',
     );
-  });
-
-  it('queues a selected attack and promotes fire-all once a target exists', () => {
-    const deps = createDeps();
-    deps.planningState.combatTargetId = 'enemy-1';
-    deps.planningState.combatTargetType = 'ship';
-    deps.planningState.combatAttackerIds = ['ship-0', 'ship-1'];
-    deps.planningState.combatAttackStrength = 1;
-
-    queueAttack(deps);
-
-    expect(deps.planningState.queuedAttacks).toHaveLength(1);
-    expect(deps.planningState.combatTargetId).toBeNull();
   });
 });

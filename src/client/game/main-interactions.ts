@@ -1,4 +1,4 @@
-import type { AIDifficulty } from '../../shared/ai/types';
+import type { AIDifficulty } from '../../shared/ai';
 import { SHIP_STATS } from '../../shared/constants';
 import type {
   FleetPurchase,
@@ -6,7 +6,7 @@ import type {
   SolarSystemMap,
 } from '../../shared/types/domain';
 import { isShipFleetPurchase } from '../../shared/types/domain';
-import { shouldPresentToast } from '../messages/notification-policy';
+import { shouldPresentToast } from '../messages';
 import type { UIEvent } from '../ui/events';
 import type { AstrogationActionDeps } from './astrogation-actions';
 import type { CombatActionDeps } from './combat-actions';
@@ -17,7 +17,6 @@ import {
 } from './command-router';
 import { type GameCommand, keyboardActionToCommand } from './commands';
 import { type InputEvent, interpretInput } from './input-events';
-import { deriveInteractionMode } from './interaction-fsm';
 import type { KeyboardAction } from './keyboard';
 import {
   beginArchivedReplayFromMain,
@@ -27,6 +26,7 @@ import {
   startLocalGameFromMain,
 } from './main-session-network';
 import type { OrdnanceActionDeps } from './ordnance-actions';
+import { deriveInteractionMode } from './phase';
 import type { ReplayController } from './replay-controller';
 import type { SessionApi } from './session-api';
 import type { ClientSession } from './session-model';

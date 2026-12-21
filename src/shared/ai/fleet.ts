@@ -15,8 +15,7 @@ import type {
   PurchasableShipType,
 } from '../types';
 import { sumBy } from '../util';
-import { AI_CONFIG } from './config';
-import type { AIDifficulty } from './types';
+import { AI_CONFIG, type AIDifficulty } from './config';
 
 const DEFAULT_FLEET_PURCHASES = (Object.keys(SHIP_STATS) as ShipType[]).filter(
   (type): type is PurchasableShipType => type !== 'orbitalBase',

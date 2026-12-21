@@ -4,7 +4,7 @@ import { SCENARIOS, type ScenarioKey } from '../../shared/map-data';
 import {
   asymmetricBriefingScenarioKeysForTest,
   getScenarioBriefingCopy,
-} from './scenario-briefing-copy';
+} from './scenario-briefing-view';
 
 describe('getScenarioBriefingCopy', () => {
   it('returns distinct seat copy for Convoy P0 (escort) and P1 (pirates)', () => {

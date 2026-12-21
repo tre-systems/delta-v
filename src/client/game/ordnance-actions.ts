@@ -35,7 +35,7 @@ export interface OrdnanceActionDeps {
 const advanceToNextOrdnanceShip = (deps: OrdnanceActionDeps): void => {
   const gameState = deps.getGameState();
   if (!gameState) return;
-  deps.planningState.setTorpedoAimingActive(false);
+  deps.planningState.clearTorpedoAcceleration();
 
   const actionableShipId = getFirstUnacknowledgedOrdnanceActionableShipId(
     gameState,
@@ -85,7 +85,7 @@ export const queueOrdnanceLaunch = (
   const launch = must(plan.launch);
   deps.planningState.queueOrdnanceLaunch(launch);
   deps.planningState.acknowledgeOrdnanceShip(launch.shipId);
-  deps.planningState.setTorpedoAimingActive(false);
+  deps.planningState.clearTorpedoAcceleration();
 
   // Launches are already logged to the game log; avoid duplicating the same
   // event as a toast in the same tick.
@@ -170,10 +170,4 @@ export const allOrdnanceShipsAcknowledged = (
     deps.getPlayerId(),
     deps.getMap(),
   ).every((shipId) => deps.planningState.acknowledgedOrdnanceShips.has(shipId));
-};
-
-// Enter the ordnance phase: auto-select the first launchable ship.
-export const enterOrdnancePhase = (deps: OrdnanceActionDeps): void => {
-  deps.planningState.enterPhase('ordnance');
-  advanceToNextOrdnanceShip(deps);
 };

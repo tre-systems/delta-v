@@ -8,14 +8,6 @@ vi.mock('./matchmaker-do', () => ({
   MatchmakerDO: class MatchmakerDO {},
 }));
 
-vi.mock('./live-registry-do', () => ({
-  LiveRegistryDO: class LiveRegistryDO {},
-}));
-
-vi.mock('./oauth/oauth-do', () => ({
-  OAuthDO: class OAuthDO {},
-}));
-
 import { asGameId } from '../shared/ids';
 import { issueAgentToken } from './auth';
 import type { MatchArchive } from './game-do/match-archive';
@@ -32,7 +24,7 @@ import worker, {
   shouldSampleOperationalLog,
   telemetryReportRateMap,
 } from './index';
-import { QUICK_MATCH_VERIFIED_AGENT_HEADER } from './quick-match-internal';
+import { QUICK_MATCH_VERIFIED_AGENT_HEADER } from './protocol';
 
 type MockDb = ReturnType<typeof mockDb>;
 type MockExecutionContext = ExecutionContext & {
@@ -55,7 +47,6 @@ type MockEnv = {
   DB: MockDb;
   AGENT_TOKEN_SECRET?: string;
   IP_HASH_SALT?: string;
-  INTERNAL_METRICS_TOKEN?: string;
   DEV_MODE?: string;
   CF_VERSION_METADATA?: {
     id?: string;
@@ -63,11 +54,6 @@ type MockEnv = {
   CF_PAGES_COMMIT_SHA?: string;
   GIT_COMMIT_SHA?: string;
   CREATE_RATE_LIMITER?: {
-    limit: ReturnType<
-      typeof vi.fn<(options: { key: string }) => Promise<{ success: boolean }>>
-    >;
-  };
-  OAUTH_RATE_LIMITER?: {
     limit: ReturnType<
       typeof vi.fn<(options: { key: string }) => Promise<{ success: boolean }>>
     >;
@@ -361,61 +347,6 @@ describe('server index worker', () => {
     expect(response.headers.get('Referrer-Policy')).toBe(
       'strict-origin-when-cross-origin',
     );
-  });
-
-  it('serves OAuth discovery metadata with public CORS and no-store', async () => {
-    const { env } = createEnv();
-    const response = await worker.fetch(
-      new Request(
-        'https://delta-v.test/.well-known/oauth-protected-resource/mcp',
-      ),
-      env as unknown as Env,
-      mockCtx(),
-    );
-
-    expect(response.status).toBe(200);
-    expect(response.headers.get('Access-Control-Allow-Origin')).toBe('*');
-    expect(response.headers.get('Cache-Control')).toBe('no-store');
-    await expect(response.json()).resolves.toMatchObject({
-      resource: 'https://delta-v.test/mcp',
-      authorization_servers: ['https://delta-v.test'],
-      scopes_supported: ['game:play'],
-    });
-  });
-
-  it('fails sensitive OAuth routes closed when the signing secret is missing', async () => {
-    const { env } = createEnv(undefined, {
-      AGENT_TOKEN_SECRET: undefined,
-    });
-    const response = await worker.fetch(
-      new Request('https://delta-v.test/oauth/token', { method: 'POST' }),
-      env as unknown as Env,
-      mockCtx(),
-    );
-
-    expect(response.status).toBe(500);
-    await expect(response.json()).resolves.toMatchObject({
-      error: 'server_misconfigured',
-    });
-  });
-
-  it('applies the OAuth edge rate limiter before authorization work', async () => {
-    const limit = vi.fn(async () => ({ success: false }));
-    const { env } = createEnv(undefined, {
-      OAUTH_RATE_LIMITER: { limit },
-    });
-    const response = await worker.fetch(
-      new Request('https://delta-v.test/oauth/authorize', {
-        headers: { 'cf-connecting-ip': '12.34.56.78' },
-      }),
-      env as unknown as Env,
-      mockCtx(),
-    );
-
-    expect(response.status).toBe(429);
-    expect(limit).toHaveBeenCalledWith({
-      key: expect.stringMatching(/^oauth:/),
-    });
   });
 
   it('falls back to CF_PAGES_COMMIT_SHA when version metadata is unavailable', async () => {
@@ -1041,81 +972,6 @@ describe('server index worker', () => {
     expect(initFetch).toHaveBeenCalledWith(request);
   });
 
-  it('routes /api/metrics through the auth-gated metrics handler', async () => {
-    const resultsQueue: unknown[] = [
-      [{ day: '2026-04-22', matches: 1 }],
-      [{ scenario: 'duel', matches: 1 }],
-      [{ difficulty: 'normal', games: 1 }],
-      [{ completed: 1, started: 1 }],
-      [{ errors: 0, started: 1 }],
-      [{ succeeded: 0, failed: 0 }],
-      [{ scenario: 'duel', averageMs: 2000, turns: 1 }],
-      [{ count: 0 }],
-      [{ count: 0 }],
-    ];
-    const bind = vi.fn(() => ({
-      all: vi.fn(async () => ({
-        results: (resultsQueue.shift() as unknown[]) ?? [],
-      })),
-    }));
-    const prepare = vi.fn(() => ({ bind }));
-    const { env } = createEnv(undefined, {
-      DB: { prepare } as unknown as MockDb,
-      INTERNAL_METRICS_TOKEN: 'metrics-secret',
-    });
-
-    const response = await worker.fetch(
-      new Request('https://delta-v.test/api/metrics', {
-        headers: {
-          Authorization: 'Bearer metrics-secret',
-        },
-      }),
-      env as unknown as Env,
-      mockCtx(),
-    );
-
-    expect(response.status).toBe(200);
-    await expect(response.json()).resolves.toMatchObject({
-      windowDays: 7,
-      officialBot: {
-        acceptedFills: 0,
-        archivedMatches: 0,
-      },
-    });
-  });
-
-  it('allows loopback /api/metrics requests without a bearer token', async () => {
-    const resultsQueue: unknown[] = [
-      [],
-      [],
-      [],
-      [{ completed: 0, started: 0 }],
-      [{ errors: 0, started: 0 }],
-      [{ succeeded: 0, failed: 0 }],
-      [],
-      [{ count: 0 }],
-      [{ count: 0 }],
-    ];
-    const bind = vi.fn(() => ({
-      all: vi.fn(async () => ({
-        results: (resultsQueue.shift() as unknown[]) ?? [],
-      })),
-    }));
-    const prepare = vi.fn(() => ({ bind }));
-    const { env } = createEnv(undefined, {
-      DB: { prepare } as unknown as MockDb,
-      INTERNAL_METRICS_TOKEN: undefined,
-    });
-
-    const response = await worker.fetch(
-      new Request('http://127.0.0.1/api/metrics'),
-      env as unknown as Env,
-      mockCtx(),
-    );
-
-    expect(response.status).toBe(200);
-  });
-
   it('falls back to static assets for non-game routes', async () => {
     const { env, assetsFetch } = createEnv();
     const request = new Request('https://delta-v.test/');
@@ -1158,39 +1014,6 @@ describe('server index worker', () => {
       packageVersion: '0.1.0',
       assetsHash: 'asset-sha-123',
     });
-  });
-
-  it('serves agent discovery from the deploy-safe asset alias', async () => {
-    const assetsFetch = vi.fn(async (request: Request) => {
-      const url = new URL(request.url);
-      if (url.pathname === '/agent-manifest.json') {
-        return new Response('{"name":"Delta-V"}', {
-          headers: { 'Content-Type': 'text/plain' },
-        });
-      }
-      return new Response('asset ok');
-    });
-    const { env } = createEnv(undefined, {
-      ASSETS: { fetch: assetsFetch },
-    });
-
-    const response = await worker.fetch(
-      new Request('https://delta-v.test/.well-known/agent.json'),
-      env as unknown as Env,
-      mockCtx(),
-    );
-
-    expect(response.status).toBe(200);
-    expect(response.headers.get('Content-Type')).toBe('application/json');
-    expect(response.headers.get('Cache-Control')).toBe('public, max-age=3600');
-    expect(response.headers.get('Access-Control-Allow-Origin')).toBe('*');
-    await expect(response.json()).resolves.toEqual({ name: 'Delta-V' });
-    expect(assetsFetch).toHaveBeenCalledWith(
-      expect.objectContaining({
-        method: 'GET',
-        url: 'https://delta-v.test/agent-manifest.json',
-      }),
-    );
   });
 
   it('serves root icon aliases from existing static assets', async () => {

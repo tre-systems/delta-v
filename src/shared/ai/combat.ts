@@ -19,16 +19,15 @@ import type {
 } from '../types';
 import { minBy, sumBy } from '../util';
 import { estimateTurnsToTargetLanding } from './common';
-import { resolveAIConfig } from './config';
+import { type AIDifficulty, resolveAIConfig } from './config';
 import { buildAIDoctrineContext } from './doctrine';
 import type { PlanDecision } from './plans';
+import { choosePassengerCombatPlan } from './plans/passenger';
 import {
   chooseCombatAttackGroupPlan,
   chooseCombatHoldFirePlan,
   chooseCombatTargetPlan,
-} from './plans/combat';
-import { choosePassengerCombatPlan } from './plans/passenger';
-import type { AIDifficulty } from './types';
+} from './plans/tactical';
 
 interface ScoredTarget {
   targetId: ShipId | OrdnanceId;

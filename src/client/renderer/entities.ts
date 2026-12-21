@@ -14,7 +14,7 @@ import type {
   PlayerId,
   Ship,
 } from '../../shared/types/domain';
-import { isOwnShipForViewer, SPECTATOR_PLAYER_ID } from './colours';
+import { isOwnShipForViewer, SPECTATOR_PLAYER_ID } from './draw';
 
 const isShipDetectedForViewer = (
   ship: Pick<Ship, 'owner' | 'detected'>,

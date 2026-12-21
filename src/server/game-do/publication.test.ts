@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createTestState } from '../../shared/test-helpers';
 import * as archive from './archive';
 import { type PublicationDeps, runPublicationPipeline } from './publication';
+import { GAME_DO_STORAGE_KEYS } from './storage-keys';
 
 vi.mock('./archive', async (importOriginal) => {
   const actual = await importOriginal<typeof import('./archive')>();
@@ -19,18 +20,20 @@ describe('runPublicationPipeline', () => {
     vi.clearAllMocks();
   });
 
-  it('runs projection parity check before broadcast and turn timer', async () => {
+  it('persists currentState before starting turn timer and broadcasting', async () => {
     const order: string[] = [];
     const state = createTestState();
+    const put = vi.fn(async (key: string) => {
+      if (key === GAME_DO_STORAGE_KEYS.currentState) {
+        order.push('persist');
+      }
+    });
     const deps: PublicationDeps = {
-      storage: {} as DurableObjectStorage,
+      storage: { put } as unknown as DurableObjectStorage,
       env: { DB: {} as D1Database },
       waitUntil: vi.fn(),
       getGameCode: async () => 'ABCDE',
       getRoomConfig: async () => null,
-      verifyProjectionParity: async () => {
-        order.push('parity');
-      },
       broadcastStateChange: () => {
         order.push('broadcast');
       },
@@ -41,7 +44,8 @@ describe('runPublicationPipeline', () => {
 
     await runPublicationPipeline(deps, state, undefined, { events: [] });
 
-    expect(order).toEqual(['parity', 'timer', 'broadcast']);
+    expect(order).toEqual(['persist', 'timer', 'broadcast']);
+    expect(put).toHaveBeenCalledWith(GAME_DO_STORAGE_KEYS.currentState, state);
     expect(archive.getEventStreamLength).toHaveBeenCalled();
     expect(archive.appendEnvelopedEvents).not.toHaveBeenCalled();
   });

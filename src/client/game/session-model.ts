@@ -6,8 +6,13 @@ import type { WaitingScreenState } from '../ui/screens';
 import type { LogisticsStore } from './logistics-store';
 import type { ClientState } from './phase';
 import { createPlanningStore, type PlanningStore } from './planning';
-import type { ReconnectOverlayState } from './session-ui-state';
 import type { GameTransport } from './transport';
+
+export interface ReconnectOverlayState {
+  attempt: number;
+  maxAttempts: number;
+  onCancel: () => void;
+}
 
 export type OnboardingEntry = 'training' | 'post_training';
 

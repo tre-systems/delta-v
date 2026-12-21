@@ -1,5 +1,5 @@
 {
-  "$schema": "https://biomejs.dev/schemas/2.4.8/schema.json",
+  "$schema": "https://biomejs.dev/schemas/2.4.15/schema.json",
   "formatter": {
     "indentStyle": "space",
     "indentWidth": 2,
@@ -52,7 +52,7 @@
   },
   "overrides": [
     {
-      "includes": ["src/server/**/*.ts", "packages/mcp-adapter/**/*.ts"],
+      "includes": ["src/server/**/*.ts"],
       "linter": {
         "rules": {
           "correctness": {
@@ -104,8 +104,8 @@
   "files": {
     "includes": [
       "src/**/*.ts",
-      "packages/**/*.ts",
       "scripts/**/*.ts",
+      "scripts/**/*.mjs",
       "e2e/**/*.ts",
       "*.ts",
       "*.mjs"

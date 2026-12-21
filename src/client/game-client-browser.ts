@@ -194,14 +194,29 @@ export const bindGameClientBrowserEvents = (
     const getGamepadShortcut = deps.getGamepadShortcut;
 
     if (getGamepadShortcut && typeof navigatorLike.getGamepads === 'function') {
+      const hasConnectedGamepad = (): boolean =>
+        Array.from(navigatorLike.getGamepads?.() ?? []).some(
+          (gamepad) => gamepad !== null && gamepad.connected !== false,
+        );
+
+      const stopGamepadPolling = () => {
+        if (gamepadFrameId !== null) {
+          cancelAnimationFrameLike(gamepadFrameId);
+          gamepadFrameId = null;
+        }
+        pressedControls = new Set<GamepadControl>();
+      };
+
       const pollGamepads = () => {
         const nextPressed = new Set<GamepadControl>();
         const gamepads = navigatorLike.getGamepads?.() ?? [];
+        let anyConnected = false;
 
         for (const gamepad of Array.from(gamepads)) {
           if (!gamepad || gamepad.connected === false) {
             continue;
           }
+          anyConnected = true;
 
           for (const [index, control] of GAMEPAD_BUTTON_TO_CONTROL) {
             if (isPressed(gamepad.buttons[index])) {
@@ -214,10 +229,27 @@ export const bindGameClientBrowserEvents = (
         }
 
         pressedControls = nextPressed;
-        gamepadFrameId = requestAnimationFrameLike(pollGamepads);
+        if (anyConnected) {
+          gamepadFrameId = requestAnimationFrameLike(pollGamepads);
+        } else {
+          gamepadFrameId = null;
+        }
       };
 
-      gamepadFrameId = requestAnimationFrameLike(pollGamepads);
+      const startGamepadPolling = () => {
+        if (gamepadFrameId === null && hasConnectedGamepad()) {
+          gamepadFrameId = requestAnimationFrameLike(pollGamepads);
+        }
+      };
+
+      listen(windowLike, 'gamepadconnected', startGamepadPolling);
+      listen(windowLike, 'gamepaddisconnected', () => {
+        if (!hasConnectedGamepad()) {
+          stopGamepadPolling();
+        }
+      });
+
+      startGamepadPolling();
     }
   });
 

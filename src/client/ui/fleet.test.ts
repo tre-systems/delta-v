@@ -7,7 +7,7 @@ import {
   getFleetCartView,
   getFleetShopOptions,
   getFleetShopView,
-} from './fleet';
+} from './fleet-building-view';
 
 describe('ui fleet helpers', () => {
   it('returns purchasable ship types (including orbital base cargo) and sorted by cost', () => {

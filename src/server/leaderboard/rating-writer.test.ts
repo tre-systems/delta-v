@@ -3,7 +3,6 @@ import { describe, expect, it, vi } from 'vitest';
 import type { GameId, PlayerToken, RoomCode } from '../../shared/ids';
 import type { RoomConfig } from '../protocol';
 import {
-  scheduleMatchRatingUpdate,
   writeAndReportMatchRatingIfEligible,
   writeMatchRatingIfEligible,
 } from './rating-writer';
@@ -480,66 +479,5 @@ describe('writeMatchRatingIfEligible', () => {
     expect(row?.player_a_key).toBe('human_aaa12345');
     expect(row?.player_b_key).toBe('human_zzz12345');
     expect(row?.winner_key).toBe('human_zzz12345');
-  });
-});
-
-describe('scheduleMatchRatingUpdate', () => {
-  const buildState = (winner: 0 | 1 | null = 0) =>
-    ({
-      gameId: 'game-x' as GameId,
-      outcome: winner === null ? null : { winner, reason: 'Fleet eliminated' },
-    }) as unknown as import('../../shared/types/domain').GameState;
-
-  it('is a no-op when db is undefined', () => {
-    const waitUntil = vi.fn();
-    scheduleMatchRatingUpdate(
-      {
-        db: undefined,
-        waitUntil,
-        getRoomConfig: async () => null,
-      },
-      buildState(0),
-    );
-    expect(waitUntil).not.toHaveBeenCalled();
-  });
-
-  it('schedules a task that bails when room config is null', async () => {
-    const { db } = buildMockDb({});
-    let scheduled: Promise<unknown> | null = null;
-    const waitUntil = vi.fn((p: Promise<unknown>) => {
-      scheduled = p;
-    });
-    scheduleMatchRatingUpdate(
-      {
-        db,
-        waitUntil,
-        getRoomConfig: async () => null,
-      },
-      buildState(0),
-    );
-    expect(waitUntil).toHaveBeenCalledTimes(1);
-    await scheduled; // resolves without throwing
-  });
-
-  it('routes the task into writeMatchRatingIfEligible on success', async () => {
-    const { db, matchRatings } = buildMockDb({
-      human_aaa12345: seedPlayer('human_aaa12345', 'A', false),
-      human_bbb12345: seedPlayer('human_bbb12345', 'B', false),
-    });
-    let scheduled: Promise<unknown> | null = null;
-    const waitUntil = vi.fn((p: Promise<unknown>) => {
-      scheduled = p;
-    });
-    scheduleMatchRatingUpdate(
-      {
-        db,
-        waitUntil,
-        getRoomConfig: async () =>
-          makeRoom(['human_aaa12345', 'human_bbb12345'], true),
-      },
-      buildState(0),
-    );
-    await scheduled;
-    expect(matchRatings.size).toBe(1);
   });
 });

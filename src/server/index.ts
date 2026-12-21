@@ -1,11 +1,8 @@
-import { handleMcpHttpRequest } from '@delta-v/mcp-adapter';
 import * as Sentry from '@sentry/cloudflare';
 import { asRoomCode } from '../shared/ids';
 import { normalizePlayerKey } from '../shared/player';
-import { recordClientAction } from './app-usage';
 import {
   extractBearerToken,
-  isAgentTokenSecretSet,
   MissingAgentTokenSecretError,
   resolveAgentTokenSecret,
   verifyAgentToken,
@@ -26,13 +23,10 @@ import {
   handlePlayerRecoveryRestore,
   handlePlayerRecoveryRevoke,
 } from './leaderboard/recovery-route';
-import { handleLiveMatchesList } from './live-matches-list';
-import { LiveRegistryDO } from './live-registry-do';
-import { handleMatchesList } from './matches-list';
+import { handleLiveMatchesList, handleMatchesList } from './matches-list';
 import { MatchmakerDO } from './matchmaker-do';
-import { handleMetricsRoute } from './metrics-route';
-import { handleOAuthRoute, OAuthDO } from './oauth';
-import { QUICK_MATCH_VERIFIED_AGENT_HEADER } from './quick-match-internal';
+import { handleMcpHttpRequest } from './mcp/handlers';
+import { QUICK_MATCH_VERIFIED_AGENT_HEADER } from './protocol';
 import {
   applyResponseHeaders,
   buildPublicCorsPreflightResponse,
@@ -40,9 +34,6 @@ import {
 import { sentryOptions } from './sentry';
 
 let workerBootedAt: string | null = null;
-const oauthRateMap = new Map<string, { count: number; windowStart: number }>();
-const OAUTH_RATE_LIMIT = 30;
-const OAUTH_RATE_WINDOW_MS = 60_000;
 
 const resolveWorkerBootedAt = (): string => {
   if (workerBootedAt === null) {
@@ -214,7 +205,18 @@ export {
   telemetryReportRateMap,
   wsConnectRateMap,
 } from './reporting';
-export { GameDO, LiveRegistryDO, MatchmakerDO, OAuthDO };
+export { GameDO, MatchmakerDO };
+
+const STATIC_PATH_REWRITES: Record<string, string> = {
+  '/agents': '/agents.html',
+  '/agents/': '/agents.html',
+  '/matches': '/matches.html',
+  '/matches/': '/matches.html',
+  '/leaderboard': '/leaderboard.html',
+  '/leaderboard/': '/leaderboard.html',
+  '/favicon.ico': '/favicon.svg',
+  '/apple-touch-icon.png': '/icons/apple-touch-icon.png',
+};
 
 const isLoopbackAddress = (value: string | null): boolean => {
   if (!value) {
@@ -237,6 +239,24 @@ const isLoopbackRequest = (request: Request): boolean => {
 
 const shouldBypassIpRateLimits = (request: Request, env: Env): boolean =>
   env.DEV_MODE === '1' || isLoopbackRequest(request);
+
+const isProbeRateLimited = async (
+  request: Request,
+  env: Env,
+  map: typeof joinProbeRateMap,
+  limit: number,
+  windowMs: number,
+  maxKeys = 2000,
+): Promise<boolean> => {
+  if (shouldBypassIpRateLimits(request, env)) {
+    return false;
+  }
+  const ipHash = await hashIp(
+    request.headers.get('cf-connecting-ip') ?? 'unknown',
+    env,
+  );
+  return checkWindowedRateLimit(map, ipHash, limit, windowMs, maxKeys);
+};
 
 const resolveWorkerSha = (env: Env): string | null => {
   const candidate =
@@ -363,40 +383,6 @@ const fetchHandler = async (
   }
 
   const response = await (async (): Promise<Response> => {
-    const oauthSensitiveRoute =
-      url.pathname === '/oauth/authorize' ||
-      url.pathname === '/oauth/token' ||
-      url.pathname === '/oauth/revoke';
-    if (oauthSensitiveRoute) {
-      if (!isAgentTokenSecretSet(env) && env.DEV_MODE !== '1') {
-        return jsonError(
-          500,
-          'server_misconfigured',
-          'OAuth is unavailable because the signing secret is not configured.',
-        );
-      }
-      if (!shouldBypassIpRateLimits(request, env)) {
-        const ipHash = await hashIp(
-          request.headers.get('cf-connecting-ip') ?? 'unknown',
-          env,
-        );
-        const locallyBlocked = checkWindowedRateLimit(
-          oauthRateMap,
-          ipHash,
-          OAUTH_RATE_LIMIT,
-          OAUTH_RATE_WINDOW_MS,
-          RATE_LIMIT_MAP_MAX_KEYS,
-        );
-        const globallyBlocked = env.OAUTH_RATE_LIMITER
-          ? !(await env.OAUTH_RATE_LIMITER.limit({ key: `oauth:${ipHash}` }))
-              .success
-          : false;
-        if (locallyBlocked || globallyBlocked) return tooManyRequests();
-      }
-    }
-    const oauthResponse = await handleOAuthRoute(request, env);
-    if (oauthResponse) return oauthResponse;
-
     if (
       (url.pathname === '/healthz' ||
         url.pathname === '/health' ||
@@ -522,17 +508,13 @@ const fetchHandler = async (
     );
 
     if (quickMatchTicketMatch && request.method === 'GET') {
-      const ipHash = await hashIp(
-        request.headers.get('cf-connecting-ip') ?? 'unknown',
-        env,
-      );
       if (
-        checkWindowedRateLimit(
+        await isProbeRateLimited(
+          request,
+          env,
           joinProbeRateMap,
-          ipHash,
           JOIN_PROBE_LIMIT,
           JOIN_PROBE_WINDOW_MS,
-          2000,
         )
       ) {
         return tooManyRequests();
@@ -550,17 +532,13 @@ const fetchHandler = async (
 
     const joinMatch = url.pathname.match(/^\/join\/([A-Z0-9]{5})$/);
     if (joinMatch && request.method === 'GET') {
-      const ipHash = await hashIp(
-        request.headers.get('cf-connecting-ip') ?? 'unknown',
-        env,
-      );
       if (
-        checkWindowedRateLimit(
+        await isProbeRateLimited(
+          request,
+          env,
           joinProbeRateMap,
-          ipHash,
           JOIN_PROBE_LIMIT,
           JOIN_PROBE_WINDOW_MS,
-          2000,
         )
       ) {
         return tooManyRequests();
@@ -580,17 +558,13 @@ const fetchHandler = async (
 
     const replayMatch = url.pathname.match(/^\/replay\/([A-Z0-9]{5})$/);
     if (replayMatch && request.method === 'GET') {
-      const ipHash = await hashIp(
-        request.headers.get('cf-connecting-ip') ?? 'unknown',
-        env,
-      );
       if (
-        checkWindowedRateLimit(
+        await isProbeRateLimited(
+          request,
+          env,
           replayProbeRateMap,
-          ipHash,
           REPLAY_PROBE_LIMIT,
           REPLAY_PROBE_WINDOW_MS,
-          2000,
         )
       ) {
         return tooManyRequests();
@@ -650,12 +624,6 @@ const fetchHandler = async (
       if (payload && env.DB) {
         const ua = request.headers.get('user-agent');
         ctx.waitUntil(insertEvent(env.DB, payload, ipHash, ua));
-        if (
-          request.headers.get('DNT') !== '1' &&
-          request.headers.get('Sec-GPC') !== '1'
-        ) {
-          recordClientAction(env.APP_USAGE, payload);
-        }
       }
 
       return telemetryResponse;
@@ -663,21 +631,17 @@ const fetchHandler = async (
 
     const wsMatch = url.pathname.match(/^\/ws\/([A-Z0-9]{5})$/);
     if (wsMatch) {
-      if (!shouldBypassIpRateLimits(request, env)) {
-        const ip = request.headers.get('cf-connecting-ip') ?? 'unknown';
-        const ipHash = await hashIp(ip, env);
-
-        if (
-          checkWindowedRateLimit(
-            wsConnectRateMap,
-            ipHash,
-            WS_CONNECT_LIMIT,
-            WS_CONNECT_WINDOW_MS,
-            RATE_LIMIT_MAP_MAX_KEYS,
-          )
-        ) {
-          return tooManyRequests();
-        }
+      if (
+        await isProbeRateLimited(
+          request,
+          env,
+          wsConnectRateMap,
+          WS_CONNECT_LIMIT,
+          WS_CONNECT_WINDOW_MS,
+          RATE_LIMIT_MAP_MAX_KEYS,
+        )
+      ) {
+        return tooManyRequests();
       }
       return handleWebSocket(request, env, asRoomCode(wsMatch[1]));
     }
@@ -746,47 +710,33 @@ const fetchHandler = async (
     }
 
     if (url.pathname === '/api/leaderboard' && request.method === 'GET') {
-      if (!shouldBypassIpRateLimits(request, env)) {
-        const ip = request.headers.get('cf-connecting-ip') ?? 'unknown';
-        const ipHash = await hashIp(ip, env);
-        if (
-          checkWindowedRateLimit(
-            joinProbeRateMap,
-            ipHash,
-            JOIN_PROBE_LIMIT,
-            JOIN_PROBE_WINDOW_MS,
-            2000,
-          )
-        ) {
-          return tooManyRequests();
-        }
+      if (
+        await isProbeRateLimited(
+          request,
+          env,
+          joinProbeRateMap,
+          JOIN_PROBE_LIMIT,
+          JOIN_PROBE_WINDOW_MS,
+        )
+      ) {
+        return tooManyRequests();
       }
       return handleLeaderboardQuery(request, env);
     }
 
     if (url.pathname === '/api/leaderboard/me' && request.method === 'GET') {
-      if (!shouldBypassIpRateLimits(request, env)) {
-        const ip = request.headers.get('cf-connecting-ip') ?? 'unknown';
-        const ipHash = await hashIp(ip, env);
-        if (
-          checkWindowedRateLimit(
-            joinProbeRateMap,
-            ipHash,
-            JOIN_PROBE_LIMIT,
-            JOIN_PROBE_WINDOW_MS,
-            2000,
-          )
-        ) {
-          return tooManyRequests();
-        }
+      if (
+        await isProbeRateLimited(
+          request,
+          env,
+          joinProbeRateMap,
+          JOIN_PROBE_LIMIT,
+          JOIN_PROBE_WINDOW_MS,
+        )
+      ) {
+        return tooManyRequests();
       }
       return handlePlayerRank(request, env);
-    }
-
-    if (url.pathname === '/api/metrics' && request.method === 'GET') {
-      return handleMetricsRoute(request, env, {
-        loopbackAllowed: isLoopbackRequest(request),
-      });
     }
 
     if (url.pathname === '/mcp') {
@@ -794,20 +744,16 @@ const fetchHandler = async (
     }
 
     if (url.pathname === '/api/matches' && request.method === 'GET') {
-      if (!shouldBypassIpRateLimits(request, env)) {
-        const ip = request.headers.get('cf-connecting-ip') ?? 'unknown';
-        const ipHash = await hashIp(ip, env);
-        if (
-          checkWindowedRateLimit(
-            joinProbeRateMap,
-            ipHash,
-            JOIN_PROBE_LIMIT,
-            JOIN_PROBE_WINDOW_MS,
-            2000,
-          )
-        ) {
-          return tooManyRequests();
-        }
+      if (
+        await isProbeRateLimited(
+          request,
+          env,
+          joinProbeRateMap,
+          JOIN_PROBE_LIMIT,
+          JOIN_PROBE_WINDOW_MS,
+        )
+      ) {
+        return tooManyRequests();
       }
       const status = url.searchParams.get('status');
       if (status === 'live') {
@@ -816,49 +762,11 @@ const fetchHandler = async (
       return handleMatchesList(request, env);
     }
 
-    if (url.pathname === '/.well-known/agent.json') {
-      const manifestUrl = new URL(request.url);
-      manifestUrl.pathname = '/agent-manifest.json';
-      const manifestResponse = await env.ASSETS.fetch(
-        new Request(manifestUrl.toString(), request),
-      );
-      const headers = new Headers(manifestResponse.headers);
-      headers.set('Content-Type', 'application/json');
-      headers.set('Cache-Control', 'public, max-age=3600');
-      return new Response(manifestResponse.body, {
-        status: manifestResponse.status,
-        headers,
-      });
-    }
-
-    if (url.pathname === '/agents' || url.pathname === '/agents/') {
-      const agentsUrl = new URL(request.url);
-      agentsUrl.pathname = '/agents.html';
-      return env.ASSETS.fetch(new Request(agentsUrl.toString(), request));
-    }
-
-    if (url.pathname === '/matches' || url.pathname === '/matches/') {
-      const matchesUrl = new URL(request.url);
-      matchesUrl.pathname = '/matches.html';
-      return env.ASSETS.fetch(new Request(matchesUrl.toString(), request));
-    }
-
-    if (url.pathname === '/leaderboard' || url.pathname === '/leaderboard/') {
-      const leaderboardUrl = new URL(request.url);
-      leaderboardUrl.pathname = '/leaderboard.html';
-      return env.ASSETS.fetch(new Request(leaderboardUrl.toString(), request));
-    }
-
-    if (url.pathname === '/favicon.ico') {
-      const faviconUrl = new URL(request.url);
-      faviconUrl.pathname = '/favicon.svg';
-      return env.ASSETS.fetch(new Request(faviconUrl.toString(), request));
-    }
-
-    if (url.pathname === '/apple-touch-icon.png') {
-      const touchIconUrl = new URL(request.url);
-      touchIconUrl.pathname = '/icons/apple-touch-icon.png';
-      return env.ASSETS.fetch(new Request(touchIconUrl.toString(), request));
+    const rewrittenPath = STATIC_PATH_REWRITES[url.pathname];
+    if (rewrittenPath) {
+      const assetUrl = new URL(request.url);
+      assetUrl.pathname = rewrittenPath;
+      return env.ASSETS.fetch(new Request(assetUrl.toString(), request));
     }
 
     return env.ASSETS.fetch(request);

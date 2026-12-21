@@ -7,7 +7,7 @@ import {
   SCENARIOS,
 } from '../../shared/map-data';
 import type { CombatResult } from '../../shared/types/domain';
-import { buildCombatEffectsForResults } from './combat-fx';
+import { buildCombatEffectsForResults } from './combat';
 
 const minimalCombatResult = (
   overrides: Partial<CombatResult> &

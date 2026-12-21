@@ -12,7 +12,7 @@ vi.mock('cloudflare:workers', () => ({
 }));
 
 import { MatchmakerDO } from './matchmaker-do';
-import { QUICK_MATCH_VERIFIED_AGENT_HEADER } from './quick-match-internal';
+import { QUICK_MATCH_VERIFIED_AGENT_HEADER } from './protocol';
 
 type MockStorage = DurableObjectStorage & {
   data: Map<string, unknown>;
@@ -42,18 +42,12 @@ const createMatchmaker = (
   initImpl: (request: Request) => Promise<Response> = async () =>
     Response.json({ ok: true }, { status: 201 }),
   db?: D1Database,
-  liveRegistryImpl: (request: Request) => Promise<Response> = async () =>
-    Response.json({ active: false }, { status: 200 }),
 ) => {
   const storage = createMockStorage();
   const waitUntilPromises: Promise<unknown>[] = [];
   const initFetch = vi.fn(initImpl);
-  const liveRegistryFetch = vi.fn(liveRegistryImpl);
   const gameStub = {
     fetch: initFetch,
-  } as unknown as DurableObjectStub;
-  const liveRegistryStub = {
-    fetch: liveRegistryFetch,
   } as unknown as DurableObjectStub;
   const matchmaker = new MatchmakerDO(
     {
@@ -67,14 +61,9 @@ const createMatchmaker = (
         idFromName: vi.fn((name: string) => name as unknown as DurableObjectId),
         get: vi.fn(() => gameStub),
       },
-      LIVE_REGISTRY: {
-        idFromName: vi.fn((name: string) => name as unknown as DurableObjectId),
-        get: vi.fn(() => liveRegistryStub),
-      },
       ...(db ? { DB: db } : {}),
     } as unknown as {
       GAME: DurableObjectNamespace;
-      LIVE_REGISTRY: DurableObjectNamespace;
       DB?: D1Database;
     },
   );
@@ -84,7 +73,6 @@ const createMatchmaker = (
     initFetch,
     storage,
     waitUntilPromises,
-    liveRegistryFetch,
   };
 };
 
@@ -495,15 +483,20 @@ describe('MatchmakerDO additional coverage', () => {
   });
 
   it('rejects enqueues for players already active in a live match', async () => {
-    const { matchmaker, initFetch } = createMatchmaker(
-      async () => Response.json({ ok: true }, { status: 201 }),
-      undefined,
-      async () =>
-        Response.json({
-          active: true,
+    vi.spyOn(Date, 'now').mockReturnValue(1_000);
+    const { matchmaker, initFetch } = createMatchmaker();
+
+    await matchmaker.fetch(
+      new Request('https://matchmaker.internal/live/register', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
           code: 'ABCDE',
           scenario: 'duel',
+          startedAt: 1_000,
+          playerKeys: ['playerkey1', 'otherplayer'],
         }),
+      }),
     );
 
     const response = await matchmaker.fetch(
@@ -529,23 +522,7 @@ describe('MatchmakerDO additional coverage', () => {
   });
 
   it('drops stale queued players that are already active elsewhere before pairing', async () => {
-    const { matchmaker, storage, initFetch } = createMatchmaker(
-      async () => Response.json({ ok: true }, { status: 201 }),
-      undefined,
-      async (request) => {
-        const playerKey = decodeURIComponent(
-          request.url.split('/').at(-1) ?? '',
-        );
-        if (playerKey === 'playerkey1') {
-          return Response.json({
-            active: true,
-            code: 'ABCDE',
-            scenario: 'duel',
-          });
-        }
-        return Response.json({ active: false });
-      },
-    );
+    const { matchmaker, storage, initFetch } = createMatchmaker();
 
     vi.spyOn(Date, 'now').mockReturnValue(1_000);
     const first = await matchmaker.fetch(
@@ -561,6 +538,20 @@ describe('MatchmakerDO additional coverage', () => {
       }),
     );
     const firstPayload = (await first.json()) as { ticket: string };
+
+    // Player 1 enters another live match while still in the queue.
+    await matchmaker.fetch(
+      new Request('https://matchmaker.internal/live/register', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          code: 'ABCDE',
+          scenario: 'duel',
+          startedAt: 1_000,
+          playerKeys: ['playerkey1', 'otherplayer'],
+        }),
+      }),
+    );
 
     const second = await matchmaker.fetch(
       new Request('https://matchmaker.internal/enqueue', {

@@ -1,3 +1,5 @@
+import { sha256Hex } from '../crypto';
+
 const RECOVERY_CODE_PREFIX = 'dv1';
 const RECOVERY_CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const RECOVERY_CODE_BODY_LENGTH = 24;
@@ -39,15 +41,8 @@ export const normalizeRecoveryCode = (value: unknown): string | null => {
   return formatRecoveryCodeBody(body);
 };
 
-export const hashRecoveryCode = async (
-  recoveryCode: string,
-): Promise<string> => {
-  const encoded = new TextEncoder().encode(recoveryCode);
-  const digest = await globalThis.crypto.subtle.digest('SHA-256', encoded);
-  return [...new Uint8Array(digest)]
-    .map((byte) => byte.toString(16).padStart(2, '0'))
-    .join('');
-};
+export const hashRecoveryCode = (recoveryCode: string): Promise<string> =>
+  sha256Hex(recoveryCode);
 
 const formatRecoveryCodeBody = (body: string): string => {
   const groups: string[] = [];

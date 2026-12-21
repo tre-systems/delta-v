@@ -5,8 +5,8 @@ import { signal } from '../reactive';
 import {
   createHiddenReplayControls,
   createOverlayStateStore,
-} from './overlay-state';
-import { createOverlayView } from './overlay-view';
+  createOverlayView,
+} from './overlay-view';
 
 const installFixture = () => {
   document.body.innerHTML = `
@@ -314,9 +314,7 @@ describe('OverlayView', () => {
     const replayControls = document.getElementById(
       'replayControls',
     ) as HTMLElement;
-    const replayNav = document.getElementById('replayNav') as HTMLElement;
     expect(replayControls.hasAttribute('hidden')).toBe(false);
-    expect(replayNav.hasAttribute('hidden')).toBe(false);
     expect(document.getElementById('replayStatus')?.textContent).toContain(
       'ABCDE-m1',
     );
@@ -335,10 +333,12 @@ describe('OverlayView', () => {
         .disabled,
     ).toBe(true);
     expect(
-      (document.getElementById('replayStartBtn') as HTMLButtonElement).disabled,
+      (document.getElementById('replayBarStartBtn') as HTMLButtonElement)
+        .disabled,
     ).toBe(true);
     expect(
-      (document.getElementById('replayNextBtn') as HTMLButtonElement).disabled,
+      (document.getElementById('replayBarNextBtn') as HTMLButtonElement)
+        .disabled,
     ).toBe(false);
     expect(document.body.classList.contains('replay-bar-active')).toBe(true);
     expect(document.body.classList.contains('game-over-shell-active')).toBe(

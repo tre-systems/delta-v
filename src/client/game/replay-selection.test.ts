@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import {
   deriveReplaySelection,
   shiftReplaySelection,
-} from './replay-selection';
+} from './replay-controller';
 
 describe('replay-selection', () => {
   it('derives the latest match selection from the current game id', () => {

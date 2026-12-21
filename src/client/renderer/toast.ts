@@ -1,3 +1,4 @@
+import { must } from '../../shared/assert';
 import type {
   CombatResult,
   GameState,
@@ -12,7 +13,9 @@ export interface ToastLine {
   variant: 'primary' | 'secondary';
 }
 
-const getResultColor = (damageType: CombatResult['damageType']): string =>
+const getDamageColor = (
+  damageType: CombatResult['damageType'] | MovementEvent['damageType'],
+): string =>
   matchEqOr(
     damageType,
     '#88ff88',
@@ -29,14 +32,6 @@ const getMovementDamageText = (
     missLabel,
     ['eliminated', 'ELIMINATED'],
     ['disabled', `DISABLED ${event.disabledTurns}T`],
-  );
-
-const getMovementDamageColor = (event: MovementEvent): string =>
-  matchEqOr(
-    event.damageType,
-    '#88ff88',
-    ['eliminated', '#ff4444'],
-    ['disabled', '#ffaa00'],
   );
 
 export const getToastFadeAlpha = (showUntil: number, now: number): number =>
@@ -57,35 +52,35 @@ export const formatMovementEventToast = (
     case 'ramming':
       return {
         text: `${shipName}: RAMMED [${event.dieRoll}] — ${getMovementDamageText(event, 'NO DAMAGE')}`,
-        color: getMovementDamageColor(event),
+        color: getDamageColor(event.damageType),
         variant: 'primary',
       };
 
     case 'asteroidHit':
       return {
         text: `${shipName}: Asteroid hit [${event.dieRoll}] — ${getMovementDamageText(event, 'MISS')}`,
-        color: getMovementDamageColor(event),
+        color: getDamageColor(event.damageType),
         variant: 'primary',
       };
 
     case 'mineDetonation':
       return {
         text: `Mine hit ${shipName} [${event.dieRoll}] — ${getMovementDamageText(event, 'NO EFFECT')}`,
-        color: getMovementDamageColor(event),
+        color: getDamageColor(event.damageType),
         variant: 'primary',
       };
 
     case 'torpedoHit':
       return {
         text: `Torpedo hit ${shipName} [${event.dieRoll}] — ${getMovementDamageText(event, 'NO EFFECT')}`,
-        color: getMovementDamageColor(event),
+        color: getDamageColor(event.damageType),
         variant: 'primary',
       };
 
     case 'nukeDetonation':
       return {
         text: `NUKE hit ${shipName} [${event.dieRoll}] — ${getMovementDamageText(event, 'NO EFFECT')}`,
-        color: getMovementDamageColor(event),
+        color: getDamageColor(event.damageType),
         variant: 'primary',
       };
 
@@ -106,7 +101,7 @@ export const buildCombatResultToastLines = (
   results.flatMap((result) => {
     const primary: ToastLine = {
       text: formatCombatResult(result, state),
-      color: getResultColor(result.damageType),
+      color: getDamageColor(result.damageType),
       variant: 'primary',
     };
 
@@ -118,8 +113,186 @@ export const buildCombatResultToastLines = (
       primary,
       {
         text: `Counter: ${formatCombatResult(result.counterattack, state)}`,
-        color: getResultColor(result.counterattack.damageType),
+        color: getDamageColor(result.counterattack.damageType),
         variant: 'secondary',
       },
     ];
   });
+
+// Duration of the die rolling animation in ms.
+const ROLL_DURATION = 700;
+
+// Standard die pip positions for values 1-6.
+const PIP_LAYOUTS: Record<number, [number, number][]> = {
+  1: [[0, 0]],
+  2: [
+    [-1, -1],
+    [1, 1],
+  ],
+  3: [
+    [-1, -1],
+    [0, 0],
+    [1, 1],
+  ],
+  4: [
+    [-1, -1],
+    [1, -1],
+    [-1, 1],
+    [1, 1],
+  ],
+  5: [
+    [-1, -1],
+    [1, -1],
+    [0, 0],
+    [-1, 1],
+    [1, 1],
+  ],
+  6: [
+    [-1, -1],
+    [1, -1],
+    [-1, 0],
+    [1, 0],
+    [-1, 1],
+    [1, 1],
+  ],
+};
+
+// Draw a die face with pips on the canvas.
+const drawDieFace = (
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  cy: number,
+  value: number,
+  size: number,
+): void => {
+  const half = size / 2;
+  const r = size * 0.15;
+
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.95)';
+  ctx.beginPath();
+  ctx.roundRect(cx - half, cy - half, size, size, size * 0.15);
+  ctx.fill();
+
+  ctx.fillStyle = '#111';
+  const pips = PIP_LAYOUTS[value] ?? PIP_LAYOUTS[1];
+  const spread = size * 0.28;
+  for (const [px, py] of pips) {
+    ctx.beginPath();
+    ctx.arc(cx + px * spread, cy + py * spread, r, 0, Math.PI * 2);
+    ctx.fill();
+  }
+};
+
+export type DrawCombatResultsToastOverlayInput = {
+  ctx: CanvasRenderingContext2D;
+  results: CombatResult[];
+  gameState: GameState;
+  now: number;
+  screenW: number;
+  showStart: number;
+  showUntil: number;
+};
+
+export const drawCombatResultsToastOverlay = (
+  input: DrawCombatResultsToastOverlayInput,
+): void => {
+  const { ctx, results, gameState, now, screenW, showStart, showUntil } = input;
+  if (results.length === 0) return;
+
+  const elapsed = now - showStart;
+  const rollProgress = Math.min(elapsed / ROLL_DURATION, 1);
+  const alpha = getToastFadeAlpha(showUntil, now);
+
+  ctx.save();
+  ctx.globalAlpha = alpha;
+
+  const centerX = screenW / 2;
+
+  if (rollProgress < 1) {
+    const dieRoll = results[0].dieRoll;
+    const dieSize = 36;
+    const cycleSpeed = 4 + rollProgress * 12;
+    const displayValue =
+      rollProgress > 0.85
+        ? dieRoll
+        : (Math.floor(elapsed * cycleSpeed * 0.01) % 6) + 1;
+    const shake = (1 - rollProgress) * 3;
+    const shakeX = Math.sin(elapsed * 0.03) * shake;
+    const shakeY = Math.cos(elapsed * 0.04) * shake;
+    const dieY = 160;
+    drawDieFace(ctx, centerX + shakeX, dieY + shakeY, displayValue, dieSize);
+
+    ctx.font = 'bold 11px monospace';
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.6)';
+    ctx.textAlign = 'center';
+    ctx.fillText(
+      rollProgress > 0.85 ? `Rolled ${dieRoll}!` : 'Rolling...',
+      centerX,
+      dieY + dieSize / 2 + 16,
+    );
+  } else {
+    const settleProgress = Math.min((elapsed - ROLL_DURATION) / 200, 1);
+    const scale = 1 + (1 - settleProgress) * 0.15;
+    const dieRoll = results[0].dieRoll;
+    const dieY = 160;
+
+    ctx.save();
+    ctx.translate(centerX, dieY);
+    ctx.scale(scale, scale);
+    drawDieFace(ctx, 0, 0, dieRoll, 32);
+    ctx.restore();
+
+    let y = dieY + 38;
+    for (const line of buildCombatResultToastLines(results, must(gameState))) {
+      const isSecondary = line.variant === 'secondary';
+      ctx.font = isSecondary ? '11px monospace' : 'bold 12px monospace';
+      const w = ctx.measureText(line.text).width;
+      ctx.fillStyle = isSecondary
+        ? 'rgba(0, 0, 0, 0.65)'
+        : 'rgba(0, 0, 0, 0.75)';
+      ctx.fillRect(centerX - w / 2 - 8, y - 12, w + 16, isSecondary ? 18 : 20);
+      ctx.fillStyle = line.color;
+      ctx.textAlign = 'center';
+      ctx.fillText(line.text, centerX, y + 2);
+      y += isSecondary ? 24 : 26;
+    }
+  }
+
+  ctx.restore();
+};
+
+export type DrawMovementEventsToastOverlayInput = {
+  ctx: CanvasRenderingContext2D;
+  events: MovementEvent[];
+  gameState: GameState | null;
+  now: number;
+  screenW: number;
+  showUntil: number;
+};
+
+export const drawMovementEventsToastOverlay = (
+  input: DrawMovementEventsToastOverlayInput,
+): void => {
+  const { ctx, events, gameState, now, screenW, showUntil } = input;
+  if (events.length === 0) return;
+  const alpha = getToastFadeAlpha(showUntil, now);
+  ctx.save();
+  ctx.globalAlpha = alpha;
+  let y = 60;
+  for (const ev of events) {
+    const ship = gameState?.ships.find((s) => s.id === ev.shipId);
+    const shipName = ship ? ship.type : ev.shipId;
+    const line = formatMovementEventToast(ev, shipName);
+    if (!line) continue;
+    ctx.font = 'bold 12px monospace';
+    const w = ctx.measureText(line.text).width;
+    const x = screenW / 2;
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.75)';
+    ctx.fillRect(x - w / 2 - 8, y - 12, w + 16, 20);
+    ctx.fillStyle = line.color;
+    ctx.textAlign = 'center';
+    ctx.fillText(line.text, x, y + 2);
+    y += 26;
+  }
+  ctx.restore();
+};

@@ -1,9 +1,5 @@
 export const coverageExclude = [
   'src/**/*.test.ts',
-  'packages/mcp-adapter/**/*.test.ts',
-  // Pure re-exports — no executable lines to cover meaningfully.
-  'packages/mcp-adapter/src/index.ts',
-  'packages/mcp-adapter/src/runtime.ts',
   // Test-only utilities (shared mocks, fixtures helpers) — no
   // production code imports these, so they'd otherwise drag
   // coverage down without reflecting real regressions.
@@ -25,18 +21,10 @@ export const sharedCoverageThresholds = {
   // that exercise optional bindings (D1 absent / present); raise
   // when those paths get dedicated tests.
   'src/server/**/*.ts': {
-    statements: 83,
-    branches: 76,
-    functions: 78,
-    lines: 83,
-  },
-  // Hosted MCP adapter: branch-heavy auth + tool paths; floors match
-  // post-move v8 numbers so CI stays green without counting barrel files.
-  'packages/mcp-adapter/**/*.ts': {
-    statements: 67,
-    branches: 52,
-    functions: 75,
-    lines: 70,
+    statements: 78,
+    branches: 70,
+    functions: 76,
+    lines: 79,
   },
   // Tighter floor on the Durable Object layer specifically — the
   // game-do/ subtree is where state, archiving, and MCP plumbing

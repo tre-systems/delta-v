@@ -14,7 +14,7 @@ import type {
   LogisticsTransferLogEvent,
   S2C,
 } from '../../shared/types/protocol';
-import { deriveGameStartClientState } from './network';
+import { deriveGameStartClientState } from './connection';
 import type { ClientState } from './phase';
 
 export type ClientMessagePlan =

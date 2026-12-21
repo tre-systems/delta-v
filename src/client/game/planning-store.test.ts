@@ -1,17 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { asShipId } from '../../shared/ids';
-import type { CombatAttack } from '../../shared/types/domain';
 import { effect } from '../reactive';
 import type { CombatTargetPlan } from './combat';
 import { createPlanningStore } from './planning';
-
-const createAttack = (overrides: Partial<CombatAttack> = {}): CombatAttack => ({
-  attackerIds: [asShipId('ship-0')],
-  targetId: asShipId('enemy'),
-  targetType: 'ship',
-  attackStrength: 2,
-  ...overrides,
-});
 
 describe('planning', () => {
   it('resets astrogation planning state', () => {
@@ -40,14 +31,14 @@ describe('planning', () => {
       torpedoAccel: null,
       torpedoAccelSteps: null,
     });
-    planning.queueCombatAttack(createAttack());
+    planning.combatTargetId = 'enemy';
 
     planning.enterPhase('combat', 'ship-1');
 
     expect(planning.selectedShipId).toBe('ship-1');
     expect(planning.burns.size).toBe(0);
     expect(planning.queuedOrdnanceLaunches).toEqual([]);
-    expect(planning.queuedAttacks).toEqual([]);
+    expect(planning.combatTargetId).toBeNull();
   });
 
   it('selects ships and optionally updates the last clicked hex', () => {
@@ -113,33 +104,10 @@ describe('planning', () => {
     expect(planning.combatAttackStrength).toBeNull();
   });
 
-  it('queues, pops, drains, and resets combat attacks', () => {
-    const planning = createPlanningStore();
-
-    expect(planning.queueCombatAttack(createAttack())).toBe(1);
-    expect(
-      planning.queueCombatAttack(
-        createAttack({ targetId: asShipId('enemy-2') }),
-      ),
-    ).toBe(2);
-    expect(planning.popQueuedAttack()).toBe(1);
-
-    const drained = planning.takeQueuedAttacks();
-    expect(drained).toHaveLength(1);
-    expect(planning.queuedAttacks).toEqual([]);
-
-    planning.queueCombatAttack(createAttack());
-    planning.combatTargetId = 'enemy';
-    planning.resetCombatPlanning();
-    expect(planning.queuedAttacks).toEqual([]);
-    expect(planning.combatTargetId).toBeNull();
-  });
-
   it('updates combat strength, torpedo acceleration, and hover state', () => {
     const planning = createPlanningStore();
 
     planning.setCombatAttackStrength(4);
-    planning.setTorpedoAimingActive(true);
     planning.setTorpedoAcceleration(2, 1);
     planning.setHoverHex({ q: 1, r: -1 });
 
@@ -149,7 +117,6 @@ describe('planning', () => {
     expect(planning.hoverHex).toEqual({ q: 1, r: -1 });
 
     planning.clearTorpedoAcceleration();
-    expect(planning.torpedoAimingActive).toBe(false);
     expect(planning.torpedoAccel).toBeNull();
     expect(planning.torpedoAccelSteps).toBeNull();
   });
@@ -169,7 +136,6 @@ describe('planning', () => {
 
     planning.setSelectedShipId('ship-1');
     planning.combatTargetId = 'enemy';
-    planning.queuedAttacks = [createAttack()];
     planning.resetCombatPlanning();
 
     expect(revisions).toEqual([0, 1, 2]);

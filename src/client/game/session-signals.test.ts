@@ -114,7 +114,7 @@ describe('session-signals', () => {
     expect(deps.renderer.setPlayerId).toHaveBeenLastCalledWith(-1);
     expect(deps.ui.setPlayerId).toHaveBeenLastCalledWith(-1);
     expect(deps.ui.showAttackButton).toHaveBeenLastCalledWith(false);
-    expect(deps.ui.showFireButton).toHaveBeenLastCalledWith(false, 0);
+    expect(deps.ui.showFireButton).toHaveBeenLastCalledWith(false);
     expect(deps.ui.setWaitingState).toHaveBeenLastCalledWith(null);
     expect(deps.ui.updateLatency).toHaveBeenLastCalledWith(null);
     expect(deps.ui.updateFleetStatus).toHaveBeenLastCalledWith('');
@@ -283,12 +283,12 @@ describe('session-signals', () => {
     });
 
     expect(showAttackButton).toHaveBeenLastCalledWith(false);
-    expect(showFireButton).toHaveBeenLastCalledWith(false, 0);
+    expect(showFireButton).toHaveBeenLastCalledWith(false);
 
     session.state = 'playing_combat';
     expect(showAttackButton).toHaveBeenLastCalledWith(false);
     // No ship selected yet — fire button hidden to avoid "END COMBAT" flash
-    expect(showFireButton).toHaveBeenLastCalledWith(false, 0);
+    expect(showFireButton).toHaveBeenLastCalledWith(false);
 
     session.planningState.applyCombatPlanUpdate({
       combatTargetId: 'enemy',
@@ -297,15 +297,15 @@ describe('session-signals', () => {
       combatAttackStrength: 2,
     });
     expect(showAttackButton).toHaveBeenLastCalledWith(true);
-    expect(showFireButton).toHaveBeenLastCalledWith(true, 0);
+    expect(showFireButton).toHaveBeenLastCalledWith(true);
 
     session.planningState.clearCombatSelectionState();
     // Between attacks — button hidden during dice animation transition
-    expect(showFireButton).toHaveBeenLastCalledWith(false, 0);
+    expect(showFireButton).toHaveBeenLastCalledWith(false);
 
     session.state = 'playing_opponentTurn';
     expect(showAttackButton).toHaveBeenLastCalledWith(false);
-    expect(showFireButton).toHaveBeenLastCalledWith(false, 0);
+    expect(showFireButton).toHaveBeenLastCalledWith(false);
 
     dispose();
   });

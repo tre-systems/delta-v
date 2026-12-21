@@ -5,8 +5,7 @@ import type {
   Ship,
   SolarSystemMap,
 } from '../../shared/types/domain';
-import { createMinimapLayout } from '../game/minimap';
-import { buildMinimapSceneView } from './minimap';
+import { buildMinimapSceneView, createMinimapLayout } from './minimap';
 
 const createShip = (overrides: Partial<Ship> = {}): Ship => ({
   id: asShipId('ship-1'),

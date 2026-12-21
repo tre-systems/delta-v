@@ -11,8 +11,46 @@ import {
   type PixelCoord,
 } from '../../shared/hex';
 import type { PlayerId } from '../../shared/types/domain';
-import { isOwnShipForViewer } from './colours';
-import { minScreenScale, screenLineWidth } from './visibility';
+
+// Scale a CSS font string so text stays at a fixed screen size
+// regardless of the camera zoom level applied to the canvas.
+export const scaledFont = (font: string, zoom: number): string =>
+  font.replace(/(\d+(?:\.\d+)?)px/, (_, size) => `${Number(size) / zoom}px`);
+
+const MIN_ZOOM_FOR_VISIBILITY = 0.1;
+
+export const screenLineWidth = (screenPixels: number, zoom: number): number =>
+  screenPixels / Math.max(zoom, MIN_ZOOM_FOR_VISIBILITY);
+
+export const minScreenScale = (
+  zoom: number,
+  minimumReadableZoom = 0.9,
+): number =>
+  Math.max(1, minimumReadableZoom / Math.max(zoom, MIN_ZOOM_FOR_VISIBILITY));
+
+export const screenDash = (dash: number[], zoom: number): number[] =>
+  dash.map((value) => screenLineWidth(value, zoom));
+
+// Viewer-aware colour helpers. For spectators (playerId === -1),
+// anchor P0 as 'own' and P1 as 'enemy' so two fleets remain distinct.
+export type ViewerSide = 'own' | 'enemy';
+
+export const SPECTATOR_PLAYER_ID = -1 as const;
+
+export const viewerSideFor = (
+  owner: PlayerId,
+  playerId: PlayerId | -1,
+): ViewerSide => {
+  if (playerId === SPECTATOR_PLAYER_ID) {
+    return owner === 0 ? 'own' : 'enemy';
+  }
+  return owner === playerId ? 'own' : 'enemy';
+};
+
+export const isOwnShipForViewer = (
+  owner: PlayerId,
+  playerId: PlayerId | -1,
+): boolean => viewerSideFor(owner, playerId) === 'own';
 
 export type DrawShipIconInput = {
   ctx: CanvasRenderingContext2D;

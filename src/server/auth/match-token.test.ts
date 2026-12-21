@@ -1,10 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import {
-  hashAgentToken,
-  issueMatchToken,
-  verifyMatchToken,
-} from './match-token';
+import { hashAgentToken, issueMatchToken, verifyMatchToken } from './tokens';
 
 const SECRET = 'match-token-test-secret-16-chars-long';
 

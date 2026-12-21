@@ -7,7 +7,7 @@ import type {
   ShipMovement,
   SolarSystemMap,
 } from '../../shared/types/domain';
-import { chooseSteerBurn } from './fleet-steer';
+import { chooseSteerBurn } from './astrogation-actions';
 import { getObjectiveBearingTargetHex } from './navigation';
 
 export const deriveTrainingFirstBurnDirection = (

@@ -16,7 +16,7 @@ import {
   type ShipMovement,
 } from '../../shared/types/domain';
 import type { S2C } from '../../shared/types/protocol';
-import { TOAST } from '../messages/toasts';
+import { TOAST } from '../messages';
 import {
   handleServerMessage,
   type MessageHandlerDeps,
@@ -122,7 +122,6 @@ const createDeps = (
     showScenarioBriefing: track('showScenarioBriefing'),
     trackEvent: track('trackEvent'),
     recordLatencySample: track('recordLatencySample'),
-    deserializeState: (raw: GameState) => raw,
     renderer: {
       clearTrails: track('renderer.clearTrails'),
     },

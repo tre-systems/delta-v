@@ -854,3 +854,59 @@ export const getInterceptContinuationPreference = (
     tiebreak: -bestFutureDistance * 20 - bestVelocityDelta,
   };
 };
+
+// Choose a single non-crashing corrective burn toward `interceptHex` for a
+// stationary or off-line ship: prefers the short-horizon planner's first burn
+// (or direct heading), falling back to the closest non-crashing 1-turn burn.
+export const selectCorrectiveInterceptBurn = (
+  ship: Ship,
+  interceptHex: { q: number; r: number },
+  map: SolarSystemMap,
+  destroyedBases: HexKey[],
+  useProjectedFallback = false,
+): { direction: number; course: CourseResult } | null => {
+  const plan = planShortHorizonMovementToHex(
+    ship,
+    interceptHex,
+    map,
+    destroyedBases,
+  );
+  const correctiveBurn =
+    plan?.firstBurn ?? findDirectionToward(ship.position, interceptHex);
+  const correctiveCourse = computeCourse(ship, correctiveBurn, map, {
+    destroyedBases,
+  });
+
+  if (correctiveCourse.outcome !== 'crash') {
+    return { direction: correctiveBurn, course: correctiveCourse };
+  }
+
+  const measure = (
+    pos: { q: number; r: number },
+    vel: { dq: number; dr: number },
+  ) =>
+    useProjectedFallback
+      ? Math.min(
+          hexDistance(pos, interceptHex),
+          hexDistance(hexAdd(pos, vel), interceptHex),
+        )
+      : hexDistance(pos, interceptHex);
+
+  const currentBest = measure(ship.position, ship.velocity);
+
+  return (
+    minBy(
+      ([0, 1, 2, 3, 4, 5] as const)
+        .map((direction) => ({
+          direction,
+          course: computeCourse(ship, direction, map, { destroyedBases }),
+        }))
+        .filter(
+          ({ course }) =>
+            course.outcome !== 'crash' &&
+            measure(course.destination, course.newVelocity) < currentBest,
+        ),
+      ({ course }) => measure(course.destination, course.newVelocity),
+    ) ?? null
+  );
+};

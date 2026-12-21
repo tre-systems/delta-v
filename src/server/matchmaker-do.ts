@@ -15,11 +15,25 @@ import {
   normalizePlayerKey,
   normalizeUsername,
   type PublicPlayerProfile,
+  playerKeyRole,
 } from '../shared/player';
-import { playerKeyRole } from './identity-redaction';
 import { claimPlayerName } from './leaderboard/player-store';
-import { generatePlayerToken, generateRoomCode } from './protocol';
-import { QUICK_MATCH_VERIFIED_AGENT_HEADER } from './quick-match-internal';
+import type { LiveMatchEntry } from './matches-list';
+import {
+  generatePlayerToken,
+  generateRoomCode,
+  QUICK_MATCH_VERIFIED_AGENT_HEADER,
+} from './protocol';
+import { insertServerEvent } from './reporting';
+
+interface StoredLiveMatchEntry extends LiveMatchEntry {
+  playerKeys?: string[];
+}
+
+const MAX_LIVE_AGE_MS = 2 * 60 * 60 * 1000;
+const LIVE_SWEEP_ALARM_MS = 10 * 60 * 1000;
+const liveStorageKey = (code: string): string => `live:${code}`;
+const LIVE_INDEX_KEY = 'live:_index';
 
 type QueueStatus = 'queued' | 'matched';
 
@@ -52,10 +66,6 @@ type QuickMatchPayloadResult =
 
 interface Env {
   GAME: DurableObjectNamespace;
-  LIVE_REGISTRY?: DurableObjectNamespace;
-  // Optional at the type level so tests with minimal env stubs continue to
-  // work. At runtime the worker always has DB bound; structured events are
-  // skipped silently when it isn't available.
   DB?: D1Database;
   /** When `'1'`, lone quick-match tickets can pair with a dev-only bot after a wait (see `DEV_QUICK_MATCH_BOT_FILL_WAIT_MS`). */
   DEV_MODE?: string;
@@ -66,9 +76,6 @@ interface Env {
 const participantKindForKey = (playerKey: string): 'human' | 'agent' =>
   playerKey.startsWith('agent_') ? 'agent' : 'human';
 
-// Tiny structured logger for matchmaker events. Mirrors the pattern used by
-// GameDO's `reportLifecycleEvent` / `reportSideChannelFailure` but inlined
-// because MatchmakerDO doesn't import from game-do's layer.
 const reportMatchmakerEvent = (
   ctx: DurableObjectState,
   env: Env,
@@ -79,26 +86,12 @@ const reportMatchmakerEvent = (
     | 'matchmaker_official_bot_declined',
   props: Record<string, unknown>,
 ): void => {
-  // matchmaker_paired is a normal signal; split is a warning-class event.
   if (event === 'matchmaker_pairing_split') {
     console.error(`[${event}]`, props);
   } else {
     console.log(`[${event}]`, props);
   }
-
-  const db = env.DB;
-  if (!db) return;
-  ctx.waitUntil(
-    db
-      .prepare(
-        'INSERT INTO events ' +
-          '(ts, anon_id, event, props, ip_hash, ua) ' +
-          'VALUES (?, ?, ?, ?, ?, ?)',
-      )
-      .bind(Date.now(), null, event, JSON.stringify(props), 'server', null)
-      .run()
-      .catch((e: unknown) => console.error(`[D1 ${event} insert failed]`, e)),
-  );
+  insertServerEvent(env.DB, (p) => ctx.waitUntil(p), event, props);
 };
 
 const isOfficialQuickMatchBotEnabled = (env: Env): boolean =>
@@ -484,43 +477,79 @@ export class MatchmakerDO extends DurableObject<Env> {
     });
   }
 
+  private liveMatches: Map<string, StoredLiveMatchEntry> | null = null;
+
+  private async loadLiveMatches(): Promise<Map<string, StoredLiveMatchEntry>> {
+    if (this.liveMatches) return this.liveMatches;
+
+    const index = (await this.ctx.storage.get<string[]>(LIVE_INDEX_KEY)) ?? [];
+    const map = new Map<string, StoredLiveMatchEntry>();
+    if (index.length > 0) {
+      const keys = index.map(liveStorageKey);
+      const values = await this.ctx.storage.get<StoredLiveMatchEntry>(keys);
+      for (const [, entry] of values) {
+        if (entry) map.set(entry.code, entry);
+      }
+    }
+    this.liveMatches = map;
+    return map;
+  }
+
+  private async persistLiveMatch(entry: StoredLiveMatchEntry): Promise<void> {
+    const map = await this.loadLiveMatches();
+    map.set(entry.code, entry);
+    await this.ctx.storage.put({
+      [liveStorageKey(entry.code)]: entry,
+      [LIVE_INDEX_KEY]: [...map.keys()],
+    });
+    if (typeof this.ctx.storage.getAlarm === 'function') {
+      const existing = await this.ctx.storage.getAlarm();
+      if (!existing) {
+        await this.ctx.storage.setAlarm(Date.now() + LIVE_SWEEP_ALARM_MS);
+      }
+    }
+  }
+
+  private async removeLiveMatch(code: string): Promise<void> {
+    const map = await this.loadLiveMatches();
+    if (!map.has(code)) return;
+    map.delete(code);
+    await Promise.all([
+      this.ctx.storage.delete(liveStorageKey(code)),
+      this.ctx.storage.put(LIVE_INDEX_KEY, [...map.keys()]),
+    ]);
+  }
+
+  override async alarm(): Promise<void> {
+    const map = await this.loadLiveMatches();
+    const now = Date.now();
+    for (const [code, entry] of [...map.entries()]) {
+      if (now - entry.startedAt > MAX_LIVE_AGE_MS) {
+        await this.removeLiveMatch(code);
+      }
+    }
+    if (map.size > 0 && typeof this.ctx.storage.setAlarm === 'function') {
+      await this.ctx.storage.setAlarm(Date.now() + LIVE_SWEEP_ALARM_MS);
+    }
+  }
+
   private async findActiveMatchForPlayer(
     playerKey: string,
   ): Promise<{ code: string; scenario: string } | null> {
     if (isOfficialQuickMatchBotPlayerKey(playerKey)) {
       return null;
     }
-
-    const reg = this.env.LIVE_REGISTRY;
-    if (!reg) {
-      return null;
-    }
-
-    try {
-      const response = await reg
-        .get(reg.idFromName('global'))
-        .fetch(
-          new Request(
-            `https://live-registry.internal/active-player/${encodeURIComponent(playerKey)}`,
-            { method: 'GET' },
-          ),
-        );
-      if (!response.ok) {
-        return null;
+    const map = await this.loadLiveMatches();
+    const now = Date.now();
+    for (const entry of map.values()) {
+      if (
+        now - entry.startedAt <= MAX_LIVE_AGE_MS &&
+        entry.playerKeys?.includes(playerKey)
+      ) {
+        return { code: entry.code, scenario: entry.scenario };
       }
-      const payload = (await response.json()) as
-        | { active: false }
-        | { active: true; code: string; scenario: string };
-      return payload.active
-        ? { code: payload.code, scenario: payload.scenario }
-        : null;
-    } catch (error) {
-      console.error('[matchmaker_live_registry_lookup_failed]', {
-        playerKey,
-        error: error instanceof Error ? error.message : String(error),
-      });
-      return null;
     }
+    return null;
   }
 
   private async matchEntries(
@@ -951,9 +980,49 @@ export class MatchmakerDO extends DurableObject<Env> {
     }
 
     const ticketMatch = url.pathname.match(/^\/ticket\/([A-Za-z0-9]+)$/);
-
     if (ticketMatch && request.method === 'GET') {
       return this.handleStatus(ticketMatch[1]);
+    }
+
+    // Live match registry (folded from former LiveRegistryDO)
+    if (url.pathname === '/live/register' && request.method === 'POST') {
+      const body = (await request.json()) as StoredLiveMatchEntry;
+      if (!body.code || !body.scenario || !body.startedAt) {
+        return new Response('Bad request', { status: 400 });
+      }
+      await this.persistLiveMatch(body);
+      return new Response('OK', { status: 200 });
+    }
+
+    const deregMatch = url.pathname.match(
+      /^\/live\/deregister\/([A-Z0-9]{5})$/,
+    );
+    if (deregMatch && request.method === 'DELETE') {
+      await this.removeLiveMatch(deregMatch[1]);
+      return new Response('OK', { status: 200 });
+    }
+
+    if (url.pathname === '/live/list' && request.method === 'GET') {
+      const map = await this.loadLiveMatches();
+      const now = Date.now();
+      const includeHidden = url.searchParams.get('includeHidden') === '1';
+      const entries: LiveMatchEntry[] = [];
+      for (const entry of map.values()) {
+        const visible = entry.publicVisible !== false;
+        if (
+          now - entry.startedAt <= MAX_LIVE_AGE_MS &&
+          (visible || includeHidden)
+        ) {
+          entries.push({
+            code: entry.code,
+            scenario: entry.scenario,
+            startedAt: entry.startedAt,
+            ...(visible ? {} : { publicVisible: false }),
+          });
+        }
+      }
+      entries.sort((a, b) => b.startedAt - a.startedAt);
+      return Response.json({ matches: entries });
     }
 
     return new Response('Not found', { status: 404 });

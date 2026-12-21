@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { LOBBY_SCENARIO_DISPLAY_ORDER, SCENARIOS } from '../../shared/map-data';
-import { TOAST, toastJoinInvalidCode } from '../messages/toasts';
+import { TOAST, toastJoinInvalidCode } from '../messages';
 import { signal } from '../reactive';
 import { createLobbyView } from './lobby-view';
 

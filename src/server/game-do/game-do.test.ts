@@ -31,7 +31,6 @@ import {
 import { mulberry32 } from '../../shared/prng';
 import type { ReplayTimeline } from '../../shared/replay';
 import {
-  appendEnvelopedEvents,
   getEventStream,
   getProjectedCurrentStateRaw,
   saveCheckpoint,
@@ -1685,54 +1684,6 @@ describe('GameDO', () => {
     );
     expect(stream).toHaveLength(2);
     expect(stream[1]?.event.type).toBe('turnAdvanced');
-  });
-
-  it('reports projection parity mismatches without throwing', async () => {
-    const ctx = createCtx();
-    const game = createGameDO(ctx);
-    const state = createGameOrThrow(
-      SCENARIOS.duel,
-      buildSolarSystemMap(),
-      asGameId('PARCHK-m1'),
-      findBaseHex,
-    );
-    const projected = structuredClone(state);
-    projected.turnNumber = state.turnNumber + 1;
-
-    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
-    await appendEnvelopedEvents(
-      ctx.storage as unknown as DurableObjectStorage,
-      asGameId('PARCHK-m1'),
-      null,
-      {
-        type: 'gameCreated',
-        scenario: state.scenario,
-        turn: state.turnNumber,
-        phase: state.phase,
-        matchSeed: 0,
-      },
-      {
-        type: 'turnAdvanced',
-        turn: projected.turnNumber,
-        activePlayer: projected.activePlayer,
-      },
-    );
-
-    await (
-      game as unknown as {
-        verifyProjectionParity: (state: GameState) => Promise<void>;
-      }
-    ).verifyProjectionParity(state);
-
-    expect(errorSpy).toHaveBeenCalledWith(
-      '[projection parity mismatch]',
-      expect.objectContaining({
-        gameId: asGameId('PARCHK-m1'),
-        liveTurn: state.turnNumber,
-        projectedTurn: projected.turnNumber,
-        diffs: expect.any(Array),
-      }),
-    );
   });
 
   it('reuses the in-memory projected state cache between reads', async () => {

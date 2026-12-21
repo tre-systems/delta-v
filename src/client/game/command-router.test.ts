@@ -281,28 +281,6 @@ describe('game-command-router', () => {
     expect(deps.ctx.planningState.burns.get('ship-0')).toBe(2);
   });
 
-  it('undoes queued attacks through HUD-visible queue state only', () => {
-    const { deps } = createDeps();
-    deps.ctx.planningState.queuedAttacks = [
-      {
-        attackerIds: [asShipId('ship-0')],
-        targetId: asShipId('enemy'),
-        targetType: 'ship',
-        attackStrength: 2,
-      },
-      {
-        attackerIds: [asShipId('ship-1')],
-        targetId: asShipId('enemy'),
-        targetType: 'ship',
-        attackStrength: 1,
-      },
-    ];
-
-    dispatchGameCommand(deps, { type: 'undoQueuedAttack' });
-
-    expect(deps.ctx.planningState.queuedAttacks).toHaveLength(1);
-  });
-
   it('guards skipLogistics by client state', () => {
     const { deps, transport } = createDeps({
       clientState: 'playing_logistics',
@@ -401,13 +379,11 @@ describe('game-command-router', () => {
 
   it('clears torpedo acceleration', () => {
     const { deps } = createDeps();
-    deps.ctx.planningState.torpedoAimingActive = true;
     deps.ctx.planningState.torpedoAccel = 2;
     deps.ctx.planningState.torpedoAccelSteps = 1;
 
     dispatchGameCommand(deps, { type: 'clearTorpedoAcceleration' });
 
-    expect(deps.ctx.planningState.torpedoAimingActive).toBe(false);
     expect(deps.ctx.planningState.torpedoAccel).toBeNull();
     expect(deps.ctx.planningState.torpedoAccelSteps).toBeNull();
   });
@@ -417,7 +393,6 @@ describe('game-command-router', () => {
       clientState: 'playing_ordnance',
       gameState: createState({ phase: 'ordnance' }),
     });
-    deps.ctx.planningState.torpedoAimingActive = true;
 
     dispatchGameCommand(deps, {
       type: 'setTorpedoAccel',

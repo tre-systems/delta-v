@@ -21,8 +21,6 @@ export type GameCommand =
   | { type: 'confirmOrdnance' }
   | { type: 'skipOrdnanceShip' }
   // Combat
-  | { type: 'queueAttack' }
-  | { type: 'fireAllAttacks' }
   | { type: 'confirmSingleAttack' }
   | { type: 'endCombat' }
   | { type: 'skipCombat' }
@@ -30,7 +28,6 @@ export type GameCommand =
   | { type: 'resetCombatStrength' }
   | { type: 'setCombatPlan'; plan: CombatTargetPlan; selectedShipId?: string }
   | { type: 'clearCombatSelection' }
-  | { type: 'undoQueuedAttack' }
   | { type: 'cycleCombatAttacker'; direction: 1 | -1 }
   | { type: 'cycleCombatTarget'; direction: 1 | -1 }
   // Logistics
@@ -77,8 +74,6 @@ export const keyboardActionToCommand = (
       return { type: 'cycleShip', direction: action.direction };
     case 'clearCombatSelection':
       return { type: 'clearCombatSelection' };
-    case 'undoQueuedAttack':
-      return { type: 'undoQueuedAttack' };
     case 'clearTorpedoAcceleration':
       return { type: 'clearTorpedoAcceleration' };
     case 'deselectShip':
@@ -87,10 +82,6 @@ export const keyboardActionToCommand = (
       return { type: 'confirmOrders' };
     case 'skipOrdnance':
       return { type: 'skipOrdnance' };
-    case 'queueAttack':
-      return { type: 'queueAttack' };
-    case 'fireAllAttacks':
-      return { type: 'fireAllAttacks' };
     case 'confirmSingleAttack':
       return { type: 'confirmSingleAttack' };
     case 'endCombat':

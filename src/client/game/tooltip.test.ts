@@ -5,7 +5,7 @@ import type {
   Ship,
   SolarSystemMap,
 } from '../../shared/types/domain';
-import { buildShipTooltipHtml } from './tooltip';
+import { buildShipTooltipHtml } from './hud-controller';
 
 const createShip = (overrides: Partial<Ship> = {}): Ship => ({
   id: asShipId('ship-0'),

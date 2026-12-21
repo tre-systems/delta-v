@@ -1,3 +1,4 @@
+import { sha256Hex } from './crypto';
 import type { CreateRateLimiterBinding, Env } from './env';
 
 // Reporting endpoints (/telemetry, /error) are called by the delta-v
@@ -75,16 +76,6 @@ export const buildReportingCorsHeaders = (
   'Access-Control-Allow-Headers': 'Content-Type',
   Vary: 'Origin',
 });
-
-// Back-compat export: some legacy call sites still reach for the
-// constant headers map. Prefer buildReportingCorsHeaders(request) for
-// new code so the Origin reflection stays accurate.
-export const corsHeaders: Record<string, string> = {
-  'Access-Control-Allow-Origin': DEFAULT_ALLOWED_ORIGIN,
-  'Access-Control-Allow-Methods': 'POST, OPTIONS',
-  'Access-Control-Allow-Headers': 'Content-Type',
-  Vary: 'Origin',
-};
 
 const MAX_REPORT_BODY = 4096;
 export const RATE_LIMIT_MAP_MAX_KEYS = 1000;
@@ -174,18 +165,7 @@ const resolveIpHashSalt = (
 export const hashIp = async (
   ip: string,
   env: Pick<Env, 'AGENT_TOKEN_SECRET' | 'IP_HASH_SALT' | 'DEV_MODE'>,
-): Promise<string> => {
-  const salt = resolveIpHashSalt(env);
-  const buf = await crypto.subtle.digest(
-    'SHA-256',
-    new TextEncoder().encode(`${salt}:${ip}`),
-  );
-
-  return [...new Uint8Array(buf)]
-    .slice(0, 8)
-    .map((byte) => byte.toString(16).padStart(2, '0'))
-    .join('');
-};
+): Promise<string> => sha256Hex(`${resolveIpHashSalt(env)}:${ip}`, 8);
 
 export const checkWindowedRateLimit = (
   map: Map<string, { count: number; windowStart: number }>,
@@ -277,11 +257,30 @@ export const tooManyRequests = (): Response =>
     {
       status: 429,
       headers: {
-        ...corsHeaders,
         'Retry-After': '60',
       },
     },
   );
+
+export const insertServerEvent = (
+  db: D1Database | undefined,
+  waitUntil: (promise: Promise<unknown>) => void,
+  event: string,
+  props: Record<string, unknown>,
+): void => {
+  if (!db) return;
+  waitUntil(
+    db
+      .prepare(
+        'INSERT INTO events ' +
+          '(ts, anon_id, event, props, ip_hash, ua) ' +
+          'VALUES (?, ?, ?, ?, ?, ?)',
+      )
+      .bind(Date.now(), null, event, JSON.stringify(props), 'server', null)
+      .run()
+      .catch((e: unknown) => console.error(`[D1 ${event} insert failed]`, e)),
+  );
+};
 
 const sampleKeyToBucket = (sampleKey: string): number => {
   let hash = 2166136261;

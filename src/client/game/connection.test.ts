@@ -9,7 +9,7 @@ import {
   SCENARIOS,
 } from '../../shared/map-data';
 import { ErrorCode } from '../../shared/types/domain';
-import { TOAST } from '../messages/toasts';
+import { TOAST } from '../messages';
 import { type ConnectionDeps, createConnectionManager } from './connection';
 
 type FakeWebSocketInstance = {

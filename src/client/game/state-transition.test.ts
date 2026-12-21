@@ -9,12 +9,9 @@ import {
 } from '../../shared/map-data';
 import type { GameState } from '../../shared/types/domain';
 import { effect } from '../reactive';
+import { applyClientStateTransition, type StateTransitionDeps } from './phase';
 import { createPlanningStore } from './planning';
 import { createInitialClientSession } from './session-model';
-import {
-  applyClientStateTransition,
-  type StateTransitionDeps,
-} from './state-transition';
 
 const createState = (overrides: Partial<GameState> = {}): GameState => ({
   ...createGameOrThrow(
@@ -175,20 +172,11 @@ describe('applyClientStateTransition', () => {
     deps.ctx.planningState.combatTargetType = 'ship';
     deps.ctx.planningState.combatAttackerIds = ['p0s0'];
     deps.ctx.planningState.combatAttackStrength = 3;
-    deps.ctx.planningState.queuedAttacks = [
-      {
-        attackerIds: [asShipId('p0s0')],
-        targetId: asShipId('enemy'),
-        targetType: 'ship',
-        attackStrength: null,
-      },
-    ];
 
     applyClientStateTransition(deps, 'playing_combat');
 
     expect(deps.ctx.planningState.combatTargetId).toBeNull();
     expect(deps.ctx.planningState.combatAttackerIds).toEqual([]);
-    expect(deps.ctx.planningState.queuedAttacks).toEqual([]);
   });
 
   it('flushes state subscribers after entry side effects complete', () => {

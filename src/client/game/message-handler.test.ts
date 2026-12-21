@@ -48,7 +48,6 @@ const createDeps = (): MessageHandlerDeps => {
     showScenarioBriefing: vi.fn(),
     trackEvent: vi.fn(),
     recordLatencySample: vi.fn(),
-    deserializeState: (raw) => raw,
     renderer: {
       clearTrails: vi.fn(),
     },

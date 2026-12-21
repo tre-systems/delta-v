@@ -441,7 +441,6 @@ body.replay-bar-active .log-latest-bar {
 .log-latest-text.log-landed { color: var(--success); }
 .log-latest-text.log-enemy { color: var(--danger); }
 .log-latest-text.log-env { color: var(--accent); }
-.log-latest-text.log-obj { color: var(--warning); }
 .log-latest-text.log-status { color: var(--muted); }
 
 .ship-tooltip {
@@ -585,82 +584,6 @@ body.replay-bar-active .log-latest-bar {
 
 .latency-bad {
   color: var(--danger);
-}
-
-html[data-hud-scale='large'] .hud-bar {
-  font-size: 0.82rem;
-}
-
-html[data-hud-scale='large'] .ship-entry {
-  font-size: 0.78rem;
-}
-
-html[data-hud-scale='large'] .ship-status,
-html[data-hud-scale='large'] .ship-fuel {
-  font-size: 0.72rem;
-}
-
-html[data-hud-scale='large'] .log-status-bar,
-html[data-hud-scale='large'] .log-entries {
-  font-size: 0.72rem;
-}
-
-html[data-hud-scale='large'] .chat-input {
-  font-size: 0.85rem;
-}
-
-html[data-hud-scale='large'] .hud-bottom .btn {
-  font-size: 0.92rem;
-}
-
-html[data-hud-scale='large'] .objective-text {
-  font-size: 0.82rem;
-}
-
-html[data-hud-scale='large'] .turn-timer {
-  font-size: 0.78rem;
-}
-
-html[data-hud-scale='large'] .fleet-status {
-  font-size: 0.78rem;
-}
-
-html[data-hud-scale='small'] .hud-bar {
-  font-size: 0.6rem;
-}
-
-html[data-hud-scale='small'] .ship-entry {
-  font-size: 0.58rem;
-}
-
-html[data-hud-scale='small'] .ship-status,
-html[data-hud-scale='small'] .ship-fuel {
-  font-size: 0.52rem;
-}
-
-html[data-hud-scale='small'] .log-status-bar,
-html[data-hud-scale='small'] .log-entries {
-  font-size: 0.54rem;
-}
-
-html[data-hud-scale='small'] .chat-input {
-  font-size: 0.65rem;
-}
-
-html[data-hud-scale='small'] .hud-bottom .btn {
-  font-size: 0.72rem;
-}
-
-html[data-hud-scale='small'] .objective-text {
-  font-size: 0.62rem;
-}
-
-html[data-hud-scale='small'] .turn-timer {
-  font-size: 0.58rem;
-}
-
-html[data-hud-scale='small'] .fleet-status {
-  font-size: 0.58rem;
 }
 
 @media (prefers-contrast: more) {

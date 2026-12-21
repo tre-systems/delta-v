@@ -38,12 +38,6 @@ import {
   isGameStateActionMessage,
 } from './actions';
 import {
-  getCoachDirective,
-  isCoachAllowedInRoom,
-  parseCoachMessage,
-  setCoachDirective,
-} from './coach';
-import {
   clearHostedMcpSeatEvents,
   enableHostedMcpSeatEvents,
   readHostedMcpSeatEvents,
@@ -228,9 +222,6 @@ const parseObservationOptions = (
     includeSummary: truthy(get('summary')) || truthy(get('includeSummary')),
     includeLegalActionInfo:
       truthy(get('legalActionInfo')) || truthy(get('includeLegalActionInfo')),
-    includeTactical: truthy(get('tactical')) || truthy(get('includeTactical')),
-    includeSpatialGrid:
-      truthy(get('spatialGrid')) || truthy(get('includeSpatialGrid')),
     includeCandidateLabels:
       truthy(get('candidateLabels')) || truthy(get('includeCandidateLabels')),
     compactState: truthy(get('compactState')),
@@ -399,8 +390,6 @@ const handleObservationRequest = async (
     const parsed = parseObservationOptions(url.searchParams);
     const { compactState, ...opts } = parsed;
     opts.gameCode = roomConfig.code;
-    opts.coachDirective =
-      (await getCoachDirective(deps.storage, playerId)) ?? undefined;
     opts.agentReady = await buildAgentReadyInfo(deps, view.state, playerId);
     const autoNotice = deps.consumeLastTurnAutoPlayNotice(playerId);
     if (autoNotice) opts.lastTurnAutoPlayed = autoNotice;
@@ -492,8 +481,6 @@ const handleWaitRequest = async (
         });
       }
       if (isActionable(view.state, playerId)) {
-        opts.coachDirective =
-          (await getCoachDirective(deps.storage, playerId)) ?? undefined;
         opts.agentReady = await buildAgentReadyInfo(deps, view.state, playerId);
         const autoNotice = deps.consumeLastTurnAutoPlayNotice(playerId);
         if (autoNotice) opts.lastTurnAutoPlayed = autoNotice;
@@ -551,8 +538,6 @@ interface ActionRequestBody {
   includeNextObservation?: unknown;
   includeSummary?: unknown;
   includeLegalActionInfo?: unknown;
-  includeTactical?: unknown;
-  includeSpatialGrid?: unknown;
   includeCandidateLabels?: unknown;
   compactState?: unknown;
 }
@@ -746,14 +731,11 @@ const buildOptionalObservation = async (
   view: PlayerStateView,
   playerId: PlayerId,
   gameCode: string,
-  storage: DurableObjectStorage,
 ): Promise<Record<string, unknown> | undefined> => {
   if (body.includeNextObservation !== true) return undefined;
   const parsed = parseObservationOptions(body as Record<string, unknown>);
   const { compactState, ...opts } = parsed;
   opts.gameCode = gameCode;
-  opts.coachDirective =
-    (await getCoachDirective(storage, playerId)) ?? undefined;
   opts.agentReady = await buildAgentReadyInfo(deps, view.state, playerId);
   const autoNotice = deps.consumeLastTurnAutoPlayNotice(playerId);
   if (autoNotice) opts.lastTurnAutoPlayed = autoNotice;
@@ -947,7 +929,6 @@ const handleActionRequest = async (
           after,
           playerId,
           roomConfig.code,
-          deps.storage,
         ),
       });
     }
@@ -1067,33 +1048,6 @@ const handleChatRequest = async (
   const text = body.text.trim();
   if (text.length === 0 || text.length > 200) {
     return error(400, 'text must be 1-200 characters');
-  }
-
-  // /coach whispers are private — stored for the opposite seat, not
-  // broadcast. Same rationale as the WebSocket path's handleCoach.
-  const parsedCoach = parseCoachMessage(text);
-  if (parsedCoach) {
-    if (!isCoachAllowedInRoom(auth.value.roomConfig)) {
-      return json({
-        ok: true,
-        coached: false,
-        reason: 'coach_disabled_in_rated_match',
-      });
-    }
-    const state = await deps.getCurrentGameState();
-    const targetSeat: PlayerId = playerId === 0 ? 1 : 0;
-    await setCoachDirective(deps.storage, targetSeat, {
-      text: parsedCoach.text,
-      turnReceived: state?.turnNumber ?? 0,
-      acknowledged: false,
-    });
-    await deps.touchInactivity();
-    return json({
-      ok: true,
-      coached: true,
-      targetSeat,
-      text: parsedCoach.text,
-    });
   }
 
   deps.broadcast({ type: 'chat', playerId, text });

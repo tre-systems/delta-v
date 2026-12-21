@@ -7,8 +7,6 @@
 // responsive.css to keep JS and CSS in sync.
 
 export const MOBILE_BREAKPOINT_PX = 760;
-export const COMPACT_BREAKPOINT_PX = 640;
-export const TINY_BREAKPOINT_PX = 420;
 
 export const isMobileViewport = (
   windowLike: { innerWidth: number } = window,

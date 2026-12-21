@@ -18,6 +18,8 @@ import {
 import type { Result } from '../shared/types/domain';
 import { isObject, isString } from '../shared/util';
 
+export const QUICK_MATCH_VERIFIED_AGENT_HEADER = 'X-Delta-V-Verified-Agent-Key';
+
 const CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 
 const TOKEN_CHARS =
@@ -51,19 +53,6 @@ export const generatePlayerToken = (): PlayerToken =>
 
 export const isValidPlayerToken = (value: unknown): value is PlayerToken =>
   isPlayerToken(value);
-
-export const normalizeScenarioKey = (
-  raw: unknown,
-  knownScenarioKeys: readonly ScenarioKey[],
-): ScenarioKey => {
-  if (!isString(raw)) {
-    return 'biplanetary';
-  }
-
-  return knownScenarioKeys.includes(raw as ScenarioKey)
-    ? (raw as ScenarioKey)
-    : 'biplanetary';
-};
 
 export type CreatePayloadErrorCode = 'invalid_payload' | 'missing_scenario';
 

@@ -9,7 +9,7 @@ import {
 } from '../../shared/map-data';
 import type { ReplayTimeline } from '../../shared/replay';
 import { ErrorCode, type GameState } from '../../shared/types/domain';
-import { TOAST } from '../messages/toasts';
+import { TOAST } from '../messages';
 import type { StoredLocalGameSession } from './local-session-store';
 import {
   type ArchivedReplaySessionDeps,

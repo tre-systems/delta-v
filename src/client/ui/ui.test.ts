@@ -227,7 +227,6 @@ describe('UIManager', () => {
 
     document.getElementById('confirmBtn')?.click();
     document.getElementById('nextOrdnanceBtn')?.click();
-    document.getElementById('confirmOrdnanceBtn')?.click();
     document.getElementById('undoBtn')?.click();
     document.getElementById('nextMissionBtn')?.click();
     document.getElementById('rematchBtn')?.click();
@@ -236,7 +235,6 @@ describe('UIManager', () => {
     expect(events).toEqual([
       { type: 'confirm' },
       { type: 'skipOrdnanceShip' },
-      { type: 'confirmOrdnance' },
       { type: 'undo' },
       { type: 'startSinglePlayer', scenario: 'duel', difficulty: 'easy' },
       { type: 'rematch' },

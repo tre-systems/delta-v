@@ -1,11 +1,9 @@
 import { describe, expect, it } from 'vitest';
 
 import {
-  applyInactivity,
   DEFAULT_RATING,
   DEFAULT_RD,
   DEFAULT_VOLATILITY,
-  newRating,
   type Rating,
   updateRating,
 } from './glicko2';
@@ -15,16 +13,6 @@ const fresh = (overrides: Partial<Rating> = {}): Rating => ({
   rd: DEFAULT_RD,
   volatility: DEFAULT_VOLATILITY,
   ...overrides,
-});
-
-describe('newRating', () => {
-  it('returns the Glicko-2 defaults', () => {
-    expect(newRating()).toEqual({
-      rating: DEFAULT_RATING,
-      rd: DEFAULT_RD,
-      volatility: DEFAULT_VOLATILITY,
-    });
-  });
 });
 
 describe('updateRating', () => {
@@ -145,31 +133,5 @@ describe('updateRating', () => {
         },
       }
     `);
-  });
-});
-
-describe('applyInactivity', () => {
-  it('does not change rating', () => {
-    const r = fresh({ rating: 1650, rd: 120 });
-    const after = applyInactivity(r);
-    expect(after.rating).toBe(r.rating);
-  });
-
-  it('grows RD when below the default ceiling', () => {
-    const r = fresh({ rating: 1500, rd: 100 });
-    const after = applyInactivity(r);
-    expect(after.rd).toBeGreaterThan(r.rd);
-  });
-
-  it('caps RD at the default ceiling', () => {
-    const r = fresh({ rating: 1500, rd: DEFAULT_RD });
-    const after = applyInactivity(r);
-    expect(after.rd).toBeLessThanOrEqual(DEFAULT_RD);
-  });
-
-  it('leaves volatility untouched', () => {
-    const r = fresh({ rating: 1500, rd: 120, volatility: 0.08 });
-    const after = applyInactivity(r);
-    expect(after.volatility).toBe(r.volatility);
   });
 });

@@ -1,9 +1,7 @@
 {
   "mcpServers": {
     "delta-v-mcp": {
-      "command": "npm",
-      "args": ["run", "mcp:delta-v"],
-      "cwd": "${workspaceFolder}"
+      "url": "https://delta-v.tre.systems/mcp"
     }
   }
 }

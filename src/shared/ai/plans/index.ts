@@ -147,3 +147,27 @@ export const chooseBestPlan = <TAction>(
 
   return { chosen, rejected };
 };
+
+export const singlePlan = <TAction>(
+  id: string,
+  intent: PlanIntent,
+  action: TAction,
+  options?: {
+    feasible?: boolean;
+    priority?: number;
+    reason?: string;
+    detail?: string;
+  },
+): PlanDecision<TAction> => ({
+  chosen: {
+    id,
+    intent,
+    action,
+    evaluation: planEvaluation({ feasible: options?.feasible ?? true }),
+    ...(options?.priority !== undefined ? { priority: options.priority } : {}),
+    ...(options?.reason
+      ? { diagnostics: [{ reason: options.reason, detail: options.detail }] }
+      : {}),
+  },
+  rejected: [],
+});

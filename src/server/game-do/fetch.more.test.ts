@@ -7,8 +7,8 @@ import {
   SCENARIOS,
 } from '../../shared/map-data';
 import type { GameState } from '../../shared/types/domain';
-import type { GameDoFetchDeps } from './fetch';
-import { handleGameDoFetch } from './fetch';
+import type { GameDoFetchDeps } from './http';
+import { handleGameDoFetch } from './http';
 
 const archiveMocks = vi.hoisted(() => ({
   getProjectedCurrentState: vi.fn(),

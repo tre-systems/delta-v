@@ -102,27 +102,6 @@ const toEntry = (row: PlayerRow): LeaderboardEntry => {
   };
 };
 
-// Canonical cache URL for this request: strip every query param except
-// `limit` and `includeProvisional`, and always serialise them in a
-// fixed order so `?foo=bar&limit=50` and `?limit=50` both hit the same
-// cache entry. Without this, a scraper can inflate D1 read cost by
-// appending random params (`?cb=…`) that Cloudflare treats as a new
-// cache key.
-const buildCanonicalCacheUrl = (
-  request: Request,
-  limit: number,
-  includeProvisional: boolean,
-): string => {
-  const url = new URL(request.url);
-  const canonical = new URL(url.origin + url.pathname);
-  canonical.searchParams.set('limit', String(limit));
-  canonical.searchParams.set(
-    'includeProvisional',
-    includeProvisional ? 'true' : 'false',
-  );
-  return canonical.toString();
-};
-
 const buildLeaderboardResponse = async (
   env: Env,
   limit: number,
@@ -185,7 +164,6 @@ const buildLeaderboardResponse = async (
 export const handleLeaderboardQuery = async (
   request: Request,
   env: Env,
-  ctx?: ExecutionContext,
 ): Promise<Response> => {
   if (request.method !== 'GET') {
     return jsonError(405, 'method_not_allowed', 'Use GET on this endpoint.', {
@@ -213,42 +191,6 @@ export const handleLeaderboardQuery = async (
     return Response.json(includeProvisional.body, {
       status: includeProvisional.status,
     });
-  }
-
-  // Workers runtime exposes `caches.default`; the Node-based vitest env
-  // does not. When the global is absent we fall back to the raw D1 path
-  // so the edge-cache canonicalisation is a production-only optimisation
-  // without dragging in a test-only shim.
-  const cachesGlobal = (
-    globalThis as {
-      caches?: { default?: Cache };
-    }
-  ).caches;
-  const cache = cachesGlobal?.default ?? null;
-
-  if (cache) {
-    const cacheUrl = buildCanonicalCacheUrl(request, limit, includeProvisional);
-    const cacheKey = new Request(cacheUrl, { method: 'GET' });
-    const cached = await cache.match(cacheKey);
-    if (cached) return cached;
-
-    const response = await buildLeaderboardResponse(
-      env,
-      limit,
-      includeProvisional,
-    );
-    // Store the response against the canonical key so random-suffix
-    // scrapes (?cb=…) collapse onto the same entry. Clone because
-    // `put` drains the body.
-    if (response.status === 200) {
-      const cachePut = cache.put(cacheKey, response.clone());
-      if (ctx && typeof ctx.waitUntil === 'function') {
-        ctx.waitUntil(cachePut);
-      } else {
-        void cachePut.catch(() => {});
-      }
-    }
-    return response;
   }
 
   return buildLeaderboardResponse(env, limit, includeProvisional);

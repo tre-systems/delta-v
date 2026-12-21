@@ -8,7 +8,7 @@ import {
   SCENARIOS,
 } from '../../shared/map-data';
 import { createCamera } from './camera';
-import { computeStaticSceneLayerKey } from './static-layer';
+import { computeStaticSceneLayerKey } from './static-scene';
 
 describe('computeStaticSceneLayerKey', () => {
   it('returns null when map is missing', () => {

@@ -6,25 +6,10 @@ import {
   type PlayerId,
   type Result,
 } from '../../shared/types/domain';
-import { TOAST } from '../messages/toasts';
-import {
-  resetReconnectAttempts,
-  setAIDifficulty,
-  setGameCode,
-  setIsLocalGame,
-  setLatencyMs,
-  setOnboardingEntry,
-  setOpponentDisconnectDeadlineMs,
-  setPlayerId,
-  setReconnectOverlayState,
-  setScenario,
-  setSpectatorMode,
-  setTransport,
-  setWaitingScreenState,
-} from './client-context-store';
+import { TOAST } from '../messages';
+import { deriveGameStartClientState } from './connection';
 import { clearClientGameState } from './game-state-store';
 import type { StoredLocalGameSession } from './local-session-store';
-import { deriveGameStartClientState } from './network';
 import type { ClientState } from './phase';
 import type { ClientSession } from './session-model';
 import type { GameTransport } from './transport';
@@ -191,18 +176,18 @@ const completeLocalGameSession = (
   playerId: PlayerId,
   mode: 'new' | 'restored',
 ): void => {
-  setSpectatorMode(deps.ctx, false);
-  setIsLocalGame(deps.ctx, true);
-  setGameCode(deps.ctx, null);
-  setLatencyMs(deps.ctx, -1);
-  resetReconnectAttempts(deps.ctx);
-  setWaitingScreenState(deps.ctx, null);
-  setReconnectOverlayState(deps.ctx, null);
-  setOpponentDisconnectDeadlineMs(deps.ctx, null);
-  setScenario(deps.ctx, scenario);
-  setPlayerId(deps.ctx, playerId);
+  deps.ctx.spectatorMode = false;
+  deps.ctx.isLocalGame = true;
+  deps.ctx.gameCode = null;
+  deps.ctx.latencyMs = -1;
+  deps.ctx.reconnectAttempts = 0;
+  deps.ctx.waitingScreenState = null;
+  deps.ctx.reconnectOverlayState = null;
+  deps.ctx.opponentDisconnectDeadlineMs = null;
+  deps.ctx.scenario = scenario;
+  deps.ctx.playerId = playerId;
   deps.resetTurnTelemetry();
-  setTransport(deps.ctx, deps.createLocalTransport());
+  deps.ctx.transport = deps.createLocalTransport();
   deps.clearTrails();
   deps.clearLog();
   deps.setChatEnabled(false);
@@ -249,13 +234,13 @@ export const completeCreatedGameSession = (
   code: string,
   playerToken: string,
 ): void => {
-  setSpectatorMode(deps.ctx, false);
-  setIsLocalGame(deps.ctx, false);
-  setReconnectOverlayState(deps.ctx, null);
-  setOpponentDisconnectDeadlineMs(deps.ctx, null);
-  setWaitingScreenState(deps.ctx, null);
-  setScenario(deps.ctx, scenario);
-  setGameCode(deps.ctx, code);
+  deps.ctx.spectatorMode = false;
+  deps.ctx.isLocalGame = false;
+  deps.ctx.reconnectOverlayState = null;
+  deps.ctx.opponentDisconnectDeadlineMs = null;
+  deps.ctx.waitingScreenState = null;
+  deps.ctx.scenario = scenario;
+  deps.ctx.gameCode = code;
   deps.setWaitingScreenState({
     kind: 'private',
     code,
@@ -298,8 +283,8 @@ export const resumeLocalGameSession = (
   deps: LocalGameSessionDeps,
   snapshot: StoredLocalGameSession,
 ): void => {
-  setAIDifficulty(deps.ctx, snapshot.aiDifficulty);
-  setOnboardingEntry(deps.ctx, snapshot.onboardingEntry ?? null);
+  deps.ctx.aiDifficulty = snapshot.aiDifficulty;
+  deps.ctx.onboardingEntry = snapshot.onboardingEntry ?? null;
   completeLocalGameSession(
     deps,
     snapshot.scenario,
@@ -313,13 +298,13 @@ export const beginSpectateGameSession = (
   deps: SpectateGameSessionDeps,
   code: string,
 ): void => {
-  setSpectatorMode(deps.ctx as ClientSession, true);
-  setIsLocalGame(deps.ctx, false);
-  setReconnectOverlayState(deps.ctx, null);
-  setOpponentDisconnectDeadlineMs(deps.ctx, null);
-  setWaitingScreenState(deps.ctx, null);
+  deps.ctx.spectatorMode = true;
+  deps.ctx.isLocalGame = false;
+  deps.ctx.reconnectOverlayState = null;
+  deps.ctx.opponentDisconnectDeadlineMs = null;
+  deps.ctx.waitingScreenState = null;
   deps.resetTurnTelemetry();
-  setGameCode(deps.ctx, code);
+  deps.ctx.gameCode = code;
   deps.setWaitingScreenState({
     kind: 'private',
     code,
@@ -341,13 +326,13 @@ export const beginArchivedReplaySession = async (
   gameId: string,
   fetchSignal?: AbortSignal,
 ): Promise<void> => {
-  setSpectatorMode(deps.ctx as ClientSession, true);
-  setIsLocalGame(deps.ctx, false);
-  setReconnectOverlayState(deps.ctx, null);
-  setOpponentDisconnectDeadlineMs(deps.ctx, null);
-  setWaitingScreenState(deps.ctx, null);
+  deps.ctx.spectatorMode = true;
+  deps.ctx.isLocalGame = false;
+  deps.ctx.reconnectOverlayState = null;
+  deps.ctx.opponentDisconnectDeadlineMs = null;
+  deps.ctx.waitingScreenState = null;
   deps.resetTurnTelemetry();
-  setGameCode(deps.ctx, code);
+  deps.ctx.gameCode = code;
   deps.replaceRoute(deps.buildGameRoute(code));
   deps.setState('connecting');
   deps.setWaitingScreenState({
@@ -410,17 +395,17 @@ export const beginJoinGameSession = async (
     return;
   }
 
-  setSpectatorMode(deps.ctx as ClientSession, false);
-  setIsLocalGame(deps.ctx, false);
-  setReconnectOverlayState(deps.ctx, null);
-  setOpponentDisconnectDeadlineMs(deps.ctx, null);
-  setWaitingScreenState(deps.ctx, null);
+  deps.ctx.spectatorMode = false;
+  deps.ctx.isLocalGame = false;
+  deps.ctx.reconnectOverlayState = null;
+  deps.ctx.opponentDisconnectDeadlineMs = null;
+  deps.ctx.waitingScreenState = null;
 
   if (validation.value) {
     deps.storePlayerToken(code, validation.value);
   }
   deps.resetTurnTelemetry();
-  setGameCode(deps.ctx, code);
+  deps.ctx.gameCode = code;
   deps.setWaitingScreenState({
     kind: 'private',
     code,
@@ -437,18 +422,18 @@ export const exitToMenuSession = (deps: ExitToMenuSessionDeps): void => {
   deps.closeConnection();
   deps.resetTurnTelemetry();
   clearClientGameState(deps.ctx);
-  setGameCode(deps.ctx, null);
-  setLatencyMs(deps.ctx, -1);
-  resetReconnectAttempts(deps.ctx);
-  setWaitingScreenState(deps.ctx, null);
-  setSpectatorMode(deps.ctx, false);
-  setIsLocalGame(deps.ctx, false);
-  setReconnectOverlayState(deps.ctx, null);
-  setOpponentDisconnectDeadlineMs(deps.ctx, null);
-  setOnboardingEntry(deps.ctx, null);
+  deps.ctx.gameCode = null;
+  deps.ctx.latencyMs = -1;
+  deps.ctx.reconnectAttempts = 0;
+  deps.ctx.waitingScreenState = null;
+  deps.ctx.spectatorMode = false;
+  deps.ctx.isLocalGame = false;
+  deps.ctx.reconnectOverlayState = null;
+  deps.ctx.opponentDisconnectDeadlineMs = null;
+  deps.ctx.onboardingEntry = null;
   deps.ctx.trainingMovementFeedback = null;
-  setPlayerId(deps.ctx, -1);
-  setTransport(deps.ctx, null);
+  deps.ctx.playerId = -1;
+  deps.ctx.transport = null;
   deps.replaceRoute('/');
   deps.setState('menu');
 };

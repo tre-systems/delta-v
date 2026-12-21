@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { HEX_DIRECTIONS, hexAdd, hexKey } from '../../shared/hex';
 import { asShipId } from '../../shared/ids';
 import type { Ship, SolarSystemMap } from '../../shared/types/domain';
-import { chooseSteerBurn, planFleetSteer } from './fleet-steer';
+import { chooseSteerBurn, planFleetSteer } from './astrogation-actions';
 
 const createShip = (overrides: Partial<Ship> = {}): Ship => ({
   id: asShipId('ship-0'),

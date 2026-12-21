@@ -9,18 +9,7 @@ import { buildMatchId, type ReplayTimeline } from '../../shared/replay';
 import type { GameState, PlayerId } from '../../shared/types/domain';
 import { isValidPlayerToken, type RoomConfig } from '../protocol';
 import {
-  appendEventsToChunkedStream,
-  getEventStreamLength as getChunkedEventStreamLength,
-  matchCreatedAtKey,
-  matchSeedKey,
-  migrateLegacyEventStreamIfNeeded,
-  readChunkedEventStream,
-  readChunkedEventStreamTail,
-} from './archive-storage';
-import {
   getProjectedCurrentStateForViewer,
-  getProjectionParityDiff,
-  hasProjectedStateParity,
   projectCurrentStateFromEvents,
   projectReplayTimeline,
 } from './projection';
@@ -29,32 +18,46 @@ type Storage = DurableObjectStorage;
 
 export { projectReplayTimeline };
 
-const normalizeArchivedGameState = (state: GameState): GameState =>
-  migrateGameState(state);
+// --- Chunked event-stream storage ---
 
-const normalizeArchivedStateRecord = <T extends { state: GameState }>(
-  record: T | null,
-): T | null =>
-  record
-    ? {
-        ...record,
-        state: normalizeArchivedGameState(record.state),
-      }
-    : null;
+const EVENT_CHUNK_SIZE = 64;
+
+const eventStreamKey = (gameId: GameId): string => `events:${gameId}`;
+const eventChunkKey = (gameId: GameId, chunkIndex: number): string =>
+  `events:${gameId}:chunk:${chunkIndex}`;
+const eventChunkCountKey = (gameId: GameId): string =>
+  `eventChunkCount:${gameId}`;
+const eventSeqKey = (gameId: GameId): string => `eventSeq:${gameId}`;
+const checkpointKey = (gameId: GameId): string => `checkpoint:${gameId}`;
+export const matchCreatedAtKey = (gameId: GameId): string =>
+  `matchCreatedAt:${gameId}`;
+export const matchSeedKey = (gameId: GameId): string => `matchSeed:${gameId}`;
+
+const getEventChunkCount = async (
+  storage: Storage,
+  gameId: GameId,
+): Promise<number> =>
+  (await storage.get<number>(eventChunkCountKey(gameId))) ?? 0;
+
+const getEventChunk = async (
+  storage: Storage,
+  gameId: GameId,
+  chunkIndex: number,
+): Promise<EventEnvelope[]> =>
+  (await storage.get<EventEnvelope[]>(eventChunkKey(gameId, chunkIndex))) ?? [];
 
 export const getEventStream = async (
   storage: Storage,
   gameId: GameId,
 ): Promise<EventEnvelope[]> => {
-  await migrateLegacyEventStreamIfNeeded(storage, gameId);
-
-  const chunkedStream = await readChunkedEventStream(storage, gameId);
-
-  if (chunkedStream.length > 0) {
-    return chunkedStream;
-  }
-
-  return [];
+  const chunkCount = await getEventChunkCount(storage, gameId);
+  if (chunkCount === 0) return [];
+  const chunks = await Promise.all(
+    Array.from({ length: chunkCount }, (_, i) =>
+      getEventChunk(storage, gameId, i),
+    ),
+  );
+  return chunks.flat();
 };
 
 export const getEventStreamTail = async (
@@ -62,14 +65,24 @@ export const getEventStreamTail = async (
   gameId: GameId,
   afterSeqExclusive: number,
 ): Promise<EventEnvelope[]> => {
-  await migrateLegacyEventStreamIfNeeded(storage, gameId);
-  return readChunkedEventStreamTail(storage, gameId, afterSeqExclusive);
+  const chunkCount = await getEventChunkCount(storage, gameId);
+  if (chunkCount === 0) return [];
+  const stream: EventEnvelope[] = [];
+  const startChunk = Math.max(
+    0,
+    Math.floor(afterSeqExclusive / EVENT_CHUNK_SIZE),
+  );
+  for (let i = startChunk; i < chunkCount; i++) {
+    const chunk = await getEventChunk(storage, gameId, i);
+    stream.push(...chunk.filter((env) => env.seq > afterSeqExclusive));
+  }
+  return stream;
 };
 
 export const getEventStreamLength = async (
   storage: Storage,
   gameId: GameId,
-): Promise<number> => getChunkedEventStreamLength(storage, gameId);
+): Promise<number> => (await storage.get<number>(eventSeqKey(gameId))) ?? 0;
 
 export const appendEnvelopedEvents = async (
   storage: Storage,
@@ -77,13 +90,52 @@ export const appendEnvelopedEvents = async (
   actor: PlayerId | null,
   ...events: EngineEvent[]
 ): Promise<void> => {
-  await migrateLegacyEventStreamIfNeeded(storage, gameId);
-  await appendEventsToChunkedStream(storage, gameId, actor, events);
+  if (events.length === 0) return;
+
+  const chunkCount = await getEventChunkCount(storage, gameId);
+  let seq = (await storage.get<number>(eventSeqKey(gameId))) ?? 0;
+  const now = Date.now();
+  const updatedChunks = new Map<number, EventEnvelope[]>();
+  let nextChunkCount = chunkCount;
+
+  for (const event of events) {
+    const nextSeq = seq + 1;
+    const chunkIndex = Math.floor((nextSeq - 1) / EVENT_CHUNK_SIZE);
+    const currentChunk =
+      updatedChunks.get(chunkIndex) ??
+      (await getEventChunk(storage, gameId, chunkIndex));
+    currentChunk.push({ gameId, seq: nextSeq, ts: now, actor, event });
+    updatedChunks.set(chunkIndex, currentChunk);
+    seq = nextSeq;
+    nextChunkCount = Math.max(nextChunkCount, chunkIndex + 1);
+  }
+
+  const entries: Record<string, unknown> = {};
+  for (const [chunkIndex, chunk] of updatedChunks) {
+    entries[eventChunkKey(gameId, chunkIndex)] = chunk;
+  }
+  entries[eventChunkCountKey(gameId)] = nextChunkCount;
+  entries[eventSeqKey(gameId)] = seq;
+  await storage.put(entries);
 };
 
-// --- Checkpoints ---
+export const purgeMatchScopedStorage = async (
+  storage: Storage,
+  gameId: GameId,
+): Promise<void> => {
+  const chunkCount = await getEventChunkCount(storage, gameId);
+  const allKeys = [
+    ...Array.from({ length: chunkCount }, (_, i) => eventChunkKey(gameId, i)),
+    eventStreamKey(gameId),
+    eventChunkCountKey(gameId),
+    eventSeqKey(gameId),
+    matchCreatedAtKey(gameId),
+    matchSeedKey(gameId),
+  ];
+  await Promise.all(allKeys.map((key) => storage.delete(key)));
+};
 
-const checkpointKey = (gameId: GameId): string => `checkpoint:${gameId}`;
+// --- Checkpoints & metadata ---
 
 export interface Checkpoint {
   gameId: GameId;
@@ -97,33 +149,27 @@ export interface Checkpoint {
 export const saveCheckpoint = async (
   storage: Storage,
   gameId: GameId,
-  state: import('../../shared/types/domain').GameState,
+  state: GameState,
   seq: number,
 ): Promise<void> => {
-  const checkpoint: Checkpoint = {
+  await storage.put(checkpointKey(gameId), {
     gameId,
     seq,
     turn: state.turnNumber,
     phase: state.phase,
-    state: normalizeArchivedGameState(structuredClone(state)),
+    state: migrateGameState(structuredClone(state)),
     savedAt: Date.now(),
-  };
-  await storage.put(checkpointKey(gameId), checkpoint);
+  } satisfies Checkpoint);
 };
 
 export const getCheckpoint = async (
   storage: Storage,
   gameId: GameId,
-): Promise<Checkpoint | null> =>
-  normalizeArchivedStateRecord(
-    (await storage.get<Checkpoint>(checkpointKey(gameId))) ?? null,
-  );
+): Promise<Checkpoint | null> => {
+  const record = (await storage.get<Checkpoint>(checkpointKey(gameId))) ?? null;
+  return record ? { ...record, state: migrateGameState(record.state) } : null;
+};
 
-// Drop the DO-side checkpoint for a game. Safe to call after the
-// durable archive lands because the checkpoint is a rebuild-cache for
-// the live projection path, not the source of truth — R2 holds the
-// complete event stream plus checkpoint copy for replay via
-// /api/matches, so nothing depends on this key after gameOver.
 export const deleteCheckpoint = async (
   storage: Storage,
   gameId: GameId,
@@ -151,7 +197,7 @@ export const getMatchSeed = async (
 ): Promise<number | null> =>
   (await storage.get<number>(matchSeedKey(gameId))) ?? null;
 
-// --- Replay viewer identity ---
+// --- Replay viewer identity & projection ---
 
 export const getReplayViewerId = (
   roomConfig: RoomConfig,
@@ -161,15 +207,8 @@ export const getReplayViewerId = (
   if (!presentedTokenRaw || !isValidPlayerToken(presentedTokenRaw)) {
     return requestedViewerRaw === 'spectator' ? 'spectator' : null;
   }
-
-  if (roomConfig.playerTokens[0] === presentedTokenRaw) {
-    return 0;
-  }
-
-  if (roomConfig.playerTokens[1] === presentedTokenRaw) {
-    return 1;
-  }
-
+  if (roomConfig.playerTokens[0] === presentedTokenRaw) return 0;
+  if (roomConfig.playerTokens[1] === presentedTokenRaw) return 1;
   return requestedViewerRaw === 'spectator' ? 'spectator' : null;
 };
 
@@ -177,33 +216,19 @@ export const getProjectedCurrentState = async (
   storage: Storage,
   gameId: GameId,
   viewerId: ViewerId,
-): Promise<import('../../shared/types/domain').GameState | null> => {
+): Promise<GameState | null> => {
   const checkpoint = await getCheckpoint(storage, gameId);
-  const eventStreamTail = await getEventStreamTail(
-    storage,
-    gameId,
-    checkpoint?.seq ?? 0,
-  );
-
-  return getProjectedCurrentStateForViewer(
-    eventStreamTail,
-    checkpoint,
-    viewerId,
-  );
+  const tail = await getEventStreamTail(storage, gameId, checkpoint?.seq ?? 0);
+  return getProjectedCurrentStateForViewer(tail, checkpoint, viewerId);
 };
 
 export const getProjectedCurrentStateRaw = async (
   storage: Storage,
   gameId: GameId,
-): Promise<import('../../shared/types/domain').GameState | null> => {
+): Promise<GameState | null> => {
   const checkpoint = await getCheckpoint(storage, gameId);
-  const eventStreamTail = await getEventStreamTail(
-    storage,
-    gameId,
-    checkpoint?.seq ?? 0,
-  );
-
-  return projectCurrentStateFromEvents(eventStreamTail, checkpoint);
+  const tail = await getEventStreamTail(storage, gameId, checkpoint?.seq ?? 0);
+  return projectCurrentStateFromEvents(tail, checkpoint);
 };
 
 export const getProjectedReplayTimeline = async (
@@ -211,31 +236,12 @@ export const getProjectedReplayTimeline = async (
   gameId: GameId,
   viewerId: ViewerId,
 ): Promise<ReplayTimeline | null> => {
-  const [checkpoint, createdAt] = await Promise.all([
+  const [checkpoint, createdAt, eventStream] = await Promise.all([
     getCheckpoint(storage, gameId),
     getMatchCreatedAt(storage, gameId),
+    getEventStream(storage, gameId),
   ]);
-  const eventStream = await getEventStream(storage, gameId);
-
   return projectReplayTimeline(checkpoint, eventStream, viewerId, createdAt);
-};
-
-export const hasProjectionParity = async (
-  storage: Storage,
-  gameId: GameId,
-  liveState: import('../../shared/types/domain').GameState,
-): Promise<boolean> => {
-  const projectedState = await getProjectedCurrentStateRaw(storage, gameId);
-  return hasProjectedStateParity(projectedState, liveState);
-};
-
-export const getProjectionParityDiffFromStorage = async (
-  storage: Storage,
-  gameId: GameId,
-  liveState: import('../../shared/types/domain').GameState,
-) => {
-  const projectedState = await getProjectedCurrentStateRaw(storage, gameId);
-  return getProjectionParityDiff(projectedState, liveState);
 };
 
 // --- Match identity ---

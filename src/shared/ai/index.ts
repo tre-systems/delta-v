@@ -4,6 +4,7 @@ export type {
 } from './astrogation';
 export { aiAstrogation } from './astrogation';
 export { aiCombat } from './combat';
+export type { AIDifficulty } from './config';
 export type { AIDoctrineContext, PassengerDoctrineContext } from './doctrine';
 export {
   buildAIDoctrineContext,
@@ -29,29 +30,6 @@ export {
   planEvaluation,
 } from './plans';
 export type {
-  CombatAttackGroupPlanAction,
-  CombatAttackGroupPlanInput,
-  CombatHoldFirePlanAction,
-  CombatTargetPlanAction,
-  CombatTargetPlanInput,
-} from './plans/combat';
-export {
-  chooseCombatAttackGroupPlan,
-  chooseCombatHoldFirePlan,
-  chooseCombatTargetPlan,
-} from './plans/combat';
-export type { ReachableRefuelTargetAction } from './plans/navigation';
-export { chooseReachableRefuelTargetPlan } from './plans/navigation';
-export type {
-  OrdnanceHoldPlanAction,
-  OrdnanceLaunchPlanAction,
-} from './plans/ordnance';
-export {
-  chooseOrdnanceHoldPlan,
-  chooseOrdnanceLaunchPlan,
-  ordnanceLaunchIntent,
-} from './plans/ordnance';
-export type {
   PassengerCarrierEscortTargetAction,
   PassengerCarrierInterceptAction,
   PassengerCombatPlanAction,
@@ -71,4 +49,22 @@ export {
   choosePassengerPostCarrierLossTargetPlan,
   choosePostCarrierLossPursuitPlan,
 } from './plans/passenger';
-export type { AIDifficulty } from './types';
+export type {
+  CombatAttackGroupPlanAction,
+  CombatAttackGroupPlanInput,
+  CombatHoldFirePlanAction,
+  CombatTargetPlanAction,
+  CombatTargetPlanInput,
+  OrdnanceHoldPlanAction,
+  OrdnanceLaunchPlanAction,
+  ReachableRefuelTargetAction,
+} from './plans/tactical';
+export {
+  chooseCombatAttackGroupPlan,
+  chooseCombatHoldFirePlan,
+  chooseCombatTargetPlan,
+  chooseOrdnanceHoldPlan,
+  chooseOrdnanceLaunchPlan,
+  chooseReachableRefuelTargetPlan,
+  ordnanceLaunchIntent,
+} from './plans/tactical';

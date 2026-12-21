@@ -3,22 +3,20 @@ import { readFile } from 'node:fs/promises';
 
 import { JSDOM } from 'jsdom';
 
-const pages = [
-  'static/index.html',
+const inlineScriptPages = ['static/index.html'];
+const noInlineScriptPages = [
+  'static/agents.html',
   'static/leaderboard.html',
   'static/matches.html',
 ];
-const policyOwners = [
-  'src/server/response-headers.ts',
-  'static/_headers',
-];
+const policyOwners = ['src/server/response-headers.ts', 'static/_headers'];
 
 const ownerContents = await Promise.all(
   policyOwners.map(async (path) => [path, await readFile(path, 'utf8')]),
 );
 
 const failures = [];
-for (const page of pages) {
+for (const page of inlineScriptPages) {
   const html = await readFile(page, 'utf8');
   const scripts = [
     ...JSDOM.fragment(html).querySelectorAll('script:not([src])'),
@@ -36,6 +34,18 @@ for (const page of pages) {
     if (!content.includes(hash)) {
       failures.push(`${owner}: missing ${page} CSP hash ${hash}`);
     }
+  }
+}
+
+for (const page of noInlineScriptPages) {
+  const html = await readFile(page, 'utf8');
+  const scripts = [
+    ...JSDOM.fragment(html).querySelectorAll('script:not([src])'),
+  ];
+  if (scripts.length > 0) {
+    failures.push(
+      `${page}: expected zero inline scripts, found ${scripts.length}`,
+    );
   }
 }
 

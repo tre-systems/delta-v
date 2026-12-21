@@ -35,12 +35,10 @@ const buildInput = (overrides: Partial<HUDInput> = {}): HUDInput => ({
   launchMineState: defaultLaunchState,
   launchTorpedoState: defaultLaunchState,
   launchNukeState: defaultLaunchState,
-  torpedoAimingActive: false,
   torpedoAccelSteps: null,
   allOrdnanceShipsAcknowledged: false,
   queuedOrdnanceType: null,
   queuedLaunchCount: 0,
-  queuedCombatAttackCount: 0,
   astrogationCtx: defaultCtx,
   speed: 0,
   fuelToStop: 0,
@@ -77,7 +75,6 @@ describe('ui hud helpers', () => {
       statusText: 'Set burn or confirm (Enter)',
       undoVisible: true,
       confirmVisible: true,
-      skipCombatVisible: false,
     });
   });
 
@@ -184,12 +181,6 @@ describe('ui hud helpers', () => {
         disabled: false,
         label: 'SKIP',
       },
-      confirmOrdnance: {
-        // CONFIRM PHASE was removed — launches + skips auto-confirm when
-        // the last ship is acknowledged (see ordnance-actions.ts).
-        visible: false,
-        label: '',
-      },
     });
 
     expect(view.launchMine).toMatchObject({
@@ -249,26 +240,6 @@ describe('ui hud helpers', () => {
     });
   });
 
-  it('shows torpedo aiming guidance while boost selection is active', () => {
-    expect(
-      buildHUDView(
-        buildInput({
-          phase: 'ordnance',
-          torpedoAimingActive: true,
-          torpedoAccelSteps: 1,
-          launchTorpedoState: {
-            visible: true,
-            disabled: false,
-            title: '',
-          },
-        }),
-      ),
-    ).toMatchObject({
-      statusText:
-        'Torpedo ×1 selected · Click the same hex for ×2, or tap TORPEDO / press Enter to queue',
-    });
-  });
-
   it('warns that the torpedo button immediately launches straight', () => {
     expect(
       buildHUDView(
@@ -312,20 +283,6 @@ describe('ui hud helpers', () => {
       phaseText: 'COMBAT',
       statusText:
         'Choose target \u00b7 ATTACK/Enter fires \u00b7 FINISH COMBAT',
-      skipCombatVisible: false,
-    });
-
-    expect(
-      buildHUDView(
-        buildInput({
-          turn: 5,
-          phase: 'combat',
-          queuedCombatAttackCount: 2,
-        }),
-      ),
-    ).toMatchObject({
-      statusText:
-        'Choose target \u00b7 ATTACK/Enter fires \u00b7 FINISH COMBAT \u00b7 2 attacks queued',
     });
 
     expect(
@@ -333,7 +290,6 @@ describe('ui hud helpers', () => {
     ).toMatchObject({
       phaseText: "OPPONENT'S TURN",
       statusText: null,
-      skipCombatVisible: false,
       confirmVisible: false,
     });
 
@@ -610,18 +566,6 @@ describe('ui hud helpers', () => {
     expect(
       buildHUDView(buildInput({ isMobile: true, phase: 'combat' })).statusText,
     ).toBe('Choose target \u00b7 ATTACK fires \u00b7 FINISH COMBAT');
-
-    expect(
-      buildHUDView(
-        buildInput({
-          isMobile: true,
-          phase: 'combat',
-          queuedCombatAttackCount: 1,
-        }),
-      ).statusText,
-    ).toBe(
-      'Choose target \u00b7 ATTACK fires \u00b7 FINISH COMBAT \u00b7 1 queued',
-    );
 
     expect(
       buildHUDView(buildInput({ isMobile: true, phase: 'logistics' }))

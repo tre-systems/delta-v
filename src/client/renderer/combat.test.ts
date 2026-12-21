@@ -1,7 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { asGameId, asOrdnanceId, asShipId } from '../../shared/ids';
+import {
+  asGameId,
+  asOrdnanceId,
+  asShipId,
+  combatTargetKey,
+} from '../../shared/ids';
 import type {
-  CombatAttack,
   CombatResult,
   GameState,
   Ordnance,
@@ -15,7 +19,6 @@ import {
   getCombatOverlayHighlights,
   getCombatPreview,
   getCombatTargetEntity,
-  getQueuedCombatOverlayAttacks,
 } from './combat';
 
 const createShip = (overrides: Partial<Ship> = {}): Ship => ({
@@ -116,7 +119,6 @@ const createPlanning = (
   combatTargetType: null,
   combatAttackerIds: [],
   combatAttackStrength: null,
-  queuedAttacks: [],
   ...overrides,
 });
 
@@ -127,54 +129,15 @@ const map: SolarSystemMap = {
 };
 
 describe('renderer combat helpers', () => {
-  it('resolves queued attack overlays for ship and ordnance targets', () => {
+  it('builds highlight targets from untargeted enemies and visible nukes', () => {
     const state = createState({
       ordnance: [createOrdnance()],
-    });
-
-    const queuedAttacks: CombatAttack[] = [
-      {
-        attackerIds: [asShipId('a'), asShipId('missing')],
-        targetId: asShipId('x'),
-        targetType: 'ship',
-        attackStrength: 4,
-      },
-      {
-        attackerIds: [asShipId('b')],
-        targetId: asOrdnanceId('ord-0'),
-        targetType: 'ordnance',
-        attackStrength: null,
-      },
-    ];
-
-    expect(getQueuedCombatOverlayAttacks(state, queuedAttacks)).toEqual([
-      {
-        targetPosition: { q: 1, r: 0 },
-        attackerPositions: [{ q: 0, r: 0 }],
-      },
-      {
-        targetPosition: { q: 1, r: 0 },
-        attackerPositions: [{ q: 0, r: 1 }],
-      },
-    ]);
-  });
-
-  it('builds highlight targets from unqueued enemies and visible nukes', () => {
-    const state = createState({
-      ordnance: [createOrdnance()],
+      combatTargetedThisPhase: [combatTargetKey('ship', asShipId('x'))],
     });
 
     const planning = createPlanning({
       combatTargetId: 'ord-0',
       combatTargetType: 'ordnance',
-      queuedAttacks: [
-        {
-          attackerIds: [asShipId('a')],
-          targetId: asShipId('x'),
-          targetType: 'ship',
-          attackStrength: 4,
-        },
-      ],
     });
 
     expect(getCombatOverlayHighlights(state, 0, planning, map)).toEqual({

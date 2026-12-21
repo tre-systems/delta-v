@@ -79,9 +79,6 @@ test.describe('gameplay lifecycle', () => {
         session.host.locator('[data-testid="confirmBtn"]'),
       ).toBeHidden();
       await expect(
-        session.host.locator('[data-testid="skipCombatBtn"]'),
-      ).toBeHidden();
-      await expect(
         session.host.locator('[data-testid="attackBtn"]'),
       ).toBeHidden();
       await expect(

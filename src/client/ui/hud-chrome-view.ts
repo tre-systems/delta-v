@@ -25,11 +25,6 @@ export interface HUDChromeViewDeps {
   onStatusText: (text: string | null) => void;
 }
 
-interface FireButtonState {
-  isVisible: boolean;
-  count: number;
-}
-
 export interface HUDChromeView {
   setMobile: (isMobile: boolean) => void;
   update: (input: Omit<HUDInput, 'isMobile'>) => void;
@@ -46,7 +41,7 @@ export interface HUDChromeView {
     } | null>,
   ) => void;
   showAttackButton: (isVisible: boolean) => void;
-  showFireButton: (isVisible: boolean, count: number) => void;
+  showFireButton: (isVisible: boolean) => void;
   dispose: () => void;
 }
 
@@ -62,29 +57,6 @@ const getFocusableHelpElements = (container: HTMLElement): HTMLElement[] => {
       !element.hasAttribute('disabled') &&
       element.getAttribute('aria-hidden') !== 'true',
   );
-};
-
-const cloneHUDInput = (
-  input: Omit<HUDInput, 'isMobile'>,
-): Omit<HUDInput, 'isMobile'> => {
-  return {
-    ...input,
-    astrogationCtx: {
-      ...input.astrogationCtx,
-    },
-    launchMineState: {
-      ...input.launchMineState,
-    },
-    launchTorpedoState: {
-      ...input.launchTorpedoState,
-    },
-    launchNukeState: {
-      ...input.launchNukeState,
-    },
-    emplaceBaseState: {
-      ...input.emplaceBaseState,
-    },
-  };
 };
 
 export const createHUDChromeView = (deps: HUDChromeViewDeps): HUDChromeView => {
@@ -110,10 +82,7 @@ export const createHUDChromeView = (deps: HUDChromeViewDeps): HUDChromeView => {
     } | null>
   >(hiddenTurnTimerSignal);
   const attackButtonVisibleSignal = signal(false);
-  const fireButtonSignal = signal<FireButtonState>({
-    isVisible: false,
-    count: 0,
-  });
+  const fireButtonVisibleSignal = signal(false);
 
   const turnInfoEl = byId('turnInfo');
   const phaseInfoEl = byId('phaseInfo');
@@ -130,8 +99,6 @@ export const createHUDChromeView = (deps: HUDChromeViewDeps): HUDChromeView => {
   const launchNukeBtn = byId<HTMLButtonElement>('launchNukeBtn');
   const emplaceBaseBtn = byId<HTMLButtonElement>('emplaceBaseBtn');
   const nextOrdnanceBtn = byId<HTMLButtonElement>('nextOrdnanceBtn');
-  const confirmOrdnanceBtn = byId<HTMLButtonElement>('confirmOrdnanceBtn');
-  const skipCombatBtn = byId('skipCombatBtn');
   const skipLogisticsBtn = byId('skipLogisticsBtn');
   const confirmTransfersBtn = byId('confirmTransfersBtn');
   const transferPanelEl = byId('transferPanel');
@@ -179,7 +146,7 @@ export const createHUDChromeView = (deps: HUDChromeViewDeps): HUDChromeView => {
   };
 
   const update = (input: Omit<HUDInput, 'isMobile'>): void => {
-    inputSignal.value = cloneHUDInput(input);
+    inputSignal.value = { ...input };
   };
 
   const updateLatency = (latencyMs: number | null): void => {
@@ -256,11 +223,8 @@ export const createHUDChromeView = (deps: HUDChromeViewDeps): HUDChromeView => {
     deps.queueLayoutSync();
   };
 
-  const showFireButton = (isVisible: boolean, count: number): void => {
-    fireButtonSignal.value = {
-      isVisible,
-      count,
-    };
+  const showFireButton = (isVisible: boolean): void => {
+    fireButtonVisibleSignal.value = isVisible;
     deps.queueLayoutSync();
   };
 
@@ -390,21 +354,11 @@ export const createHUDChromeView = (deps: HUDChromeViewDeps): HUDChromeView => {
         !hideActions && hudView.nextOrdnance.visible,
         HUD_ACTION_BUTTON_DISPLAY,
       );
-      visible(
-        confirmOrdnanceBtn,
-        !hideActions && hudView.confirmOrdnance.visible,
-        HUD_ACTION_BUTTON_DISPLAY,
-      );
       setBtnLabel(nextOrdnanceBtn, hudView.nextOrdnance.label);
       nextOrdnanceBtn.className = hudView.nextOrdnance.className;
       nextOrdnanceBtn.disabled = hudView.nextOrdnance.disabled;
       nextOrdnanceBtn.style.opacity = hudView.nextOrdnance.opacity;
       nextOrdnanceBtn.title = hudView.nextOrdnance.title;
-      setBtnLabel(confirmOrdnanceBtn, hudView.confirmOrdnance.label);
-      confirmOrdnanceBtn.className = hudView.confirmOrdnance.className;
-      confirmOrdnanceBtn.disabled = hudView.confirmOrdnance.disabled;
-      confirmOrdnanceBtn.style.opacity = hudView.confirmOrdnance.opacity;
-      confirmOrdnanceBtn.title = hudView.confirmOrdnance.title;
 
       launchMineBtn.disabled = hudView.launchMine.disabled;
       launchTorpedoBtn.disabled = hudView.launchTorpedo.disabled;
@@ -435,11 +389,6 @@ export const createHUDChromeView = (deps: HUDChromeViewDeps): HUDChromeView => {
       emplaceBaseBtn.title = hudView.emplaceBase.title;
 
       visible(
-        skipCombatBtn,
-        !hideActions && hudView.skipCombatVisible,
-        HUD_ACTION_BUTTON_DISPLAY,
-      );
-      visible(
         skipLogisticsBtn,
         !hideActions && hudView.skipLogisticsVisible,
         HUD_ACTION_BUTTON_DISPLAY,
@@ -461,7 +410,7 @@ export const createHUDChromeView = (deps: HUDChromeViewDeps): HUDChromeView => {
     effect(() => {
       const state = viewSignal.value;
       const attackVisible = attackButtonVisibleSignal.value;
-      const fireVisible = fireButtonSignal.value.isVisible;
+      const fireVisible = fireButtonVisibleSignal.value;
       const hasButtons =
         !!state &&
         !state.suppressActionButtons &&
@@ -475,8 +424,6 @@ export const createHUDChromeView = (deps: HUDChromeViewDeps): HUDChromeView => {
           state.hudView.launchNuke.visible ||
           state.hudView.emplaceBase.visible ||
           state.hudView.nextOrdnance.visible ||
-          state.hudView.confirmOrdnance.visible ||
-          state.hudView.skipCombatVisible ||
           state.hudView.skipLogisticsVisible ||
           state.hudView.confirmTransfersVisible ||
           attackVisible ||
@@ -556,13 +503,9 @@ export const createHUDChromeView = (deps: HUDChromeViewDeps): HUDChromeView => {
 
     effect(() => {
       const hideActions = viewSignal.value?.suppressActionButtons ?? false;
-      const fireButton = fireButtonSignal.value;
+      const fireVisible = fireButtonVisibleSignal.value;
 
-      visible(
-        fireBtn,
-        !hideActions && fireButton.isVisible,
-        HUD_ACTION_BUTTON_DISPLAY,
-      );
+      visible(fireBtn, !hideActions && fireVisible, HUD_ACTION_BUTTON_DISPLAY);
       setBtnLabel(fireBtn, 'FINISH COMBAT');
       fireBtn.className = 'btn btn-skip';
     });

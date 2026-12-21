@@ -6,8 +6,7 @@ Rules and scenarios only. Other concerns live elsewhere:
 
 - **Protocol, state shapes, hex math:** [PROTOCOL.md](./PROTOCOL.md) (authoritative TypeScript in `src/shared/types/`).
 - **Module layout, data flow:** [ARCHITECTURE.md](./ARCHITECTURE.md).
-- **Open work:** [BACKLOG.md](./BACKLOG.md).
-- **Implementation gotchas per pattern:** [`patterns/`](../patterns/README.md).
+- **Verification & QA checks:** [TESTING.md](./TESTING.md).
 
 ## Overview
 
@@ -327,7 +326,7 @@ its balance is being tuned.
 - Both sides receive 850 MC, a smaller MegaCredit budget than the full paper campaign.
 - Strategic home-base positioning and mixed-fleet combat.
 
-Scenario definition shape and `ScenarioRules` flags: [PROTOCOL.md#scenario-definition](./PROTOCOL.md#scenario-definition). Gameplay notes per scenario: [MANUAL_TEST_PLAN.md#6-scenarios](./MANUAL_TEST_PLAN.md#6-scenarios-verify-each-starts-correctly-and-applies-its-rules).
+Scenario definition shape and `ScenarioRules` flags: [PROTOCOL.md#scenario-definition](./PROTOCOL.md#scenario-definition). Gameplay verification per scenario: [TESTING.md#3-scenario-smoke-checks](./TESTING.md#3-scenario-smoke-checks).
 
 ### Unimplemented rulebook scenarios
 
@@ -347,7 +346,7 @@ Dependencies on logistics and extended-economy mechanics push these out of scope
 
 ## Implementation Status
 
-See [BACKLOG.md](./BACKLOG.md) for the current open-work list; recurring audits live in [REVIEW_PLAN.md](./REVIEW_PLAN.md). This section is a snapshot of what exists vs. what diverges from the rulebook.
+This section is a snapshot of what exists today vs. what intentionally diverges from the paper rulebook.
 
 ### Implemented faithfully
 

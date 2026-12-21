@@ -3,7 +3,7 @@ import {
   type QuickMatchResponse,
 } from '../../shared/matchmaking';
 import { ErrorCode, type Result } from '../../shared/types/domain';
-import { TOAST } from '../messages/toasts';
+import { TOAST } from '../messages';
 import type { WaitingScreenState } from '../ui/screens';
 import type { ClientState } from './phase';
 import type { PlayerProfileService } from './player-profile-service';

@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { SHIP_STATS } from '../../shared/constants';
 import { asGameId, asShipId } from '../../shared/ids';
 import type { GameState, PlayerState, Ship } from '../../shared/types/domain';
-import { deriveBurnChangePlan } from './burn';
+import { deriveBurnChangePlan } from './astrogation-actions';
 
 const createShip = (overrides: Partial<Ship> = {}): Ship => ({
   id: asShipId('ship-0'),

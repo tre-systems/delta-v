@@ -3,12 +3,9 @@ export interface CreateRateLimiterBinding {
 }
 
 export interface Env {
-  APP_USAGE?: AnalyticsEngineDataset;
   ASSETS: Fetcher;
   GAME: DurableObjectNamespace;
   MATCHMAKER: DurableObjectNamespace;
-  LIVE_REGISTRY?: DurableObjectNamespace;
-  OAUTH: DurableObjectNamespace;
   DB: D1Database;
   CREATE_RATE_LIMITER?: CreateRateLimiterBinding;
   // Global rate limiters for /telemetry and /error. Backed by Cloudflare
@@ -19,15 +16,9 @@ export interface Env {
   ERROR_RATE_LIMITER?: CreateRateLimiterBinding;
   // Per-agent / per-IP limiter for the hosted MCP entry point. Keyed on
   // the agentToken hash when available, hashed IP otherwise. See
-  // packages/mcp-adapter/src/handlers.ts.
+  // src/server/mcp/handlers.ts.
   MCP_RATE_LIMITER?: CreateRateLimiterBinding;
-  // Per-IP limiter for authorization, token exchange, refresh, and revoke.
-  OAUTH_RATE_LIMITER?: CreateRateLimiterBinding;
   MATCH_ARCHIVE?: R2Bucket;
-  // Shared secret for the internal GET /api/metrics route. Send as
-  // `Authorization: Bearer <token>`. Leave unset to disable the route
-  // outside loopback dev/test requests.
-  INTERNAL_METRICS_TOKEN?: string;
   // HMAC secret for signing agentToken / matchToken. Set via
   // `wrangler secret put AGENT_TOKEN_SECRET` in production. Requests
   // that need the secret fail with 500 when it is unset unless

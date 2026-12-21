@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { asShipId } from '../../shared/ids';
 import type { Ship } from '../../shared/types/domain';
-import { buildShipListView } from './ship-list';
+import { buildShipListView } from './ship-list-view';
 
 const createShip = (overrides: Partial<Ship> = {}): Ship => ({
   id: asShipId('ship-0'),

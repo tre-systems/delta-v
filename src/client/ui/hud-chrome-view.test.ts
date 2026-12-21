@@ -2,7 +2,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { signal } from '../reactive';
-import { ACTION_BUTTON_IDS } from './button-bindings';
+import { ACTION_BUTTON_IDS } from './events';
 import type { HUDInput } from './hud';
 import { createHUDChromeView } from './hud-chrome-view';
 
@@ -71,12 +71,10 @@ const buildInput = (
     disabled: true,
     title: 'Not enough cargo (need 20, have 6)',
   },
-  torpedoAimingActive: false,
   torpedoAccelSteps: null,
   allOrdnanceShipsAcknowledged: false,
   queuedOrdnanceType: null,
   queuedLaunchCount: 0,
-  queuedCombatAttackCount: 0,
   astrogationCtx: {
     selectedShipLanded: false,
     selectedShipDisabled: false,
@@ -210,16 +208,10 @@ describe('HUDChromeView', () => {
     const nextBtn = document.getElementById(
       'nextOrdnanceBtn',
     ) as HTMLButtonElement;
-    const confirmBtn = document.getElementById(
-      'confirmOrdnanceBtn',
-    ) as HTMLButtonElement;
 
     expect(nextBtn.hasAttribute('hidden')).toBe(false);
     expect(nextBtn.textContent).toBe('SKIP');
     expect(nextBtn.disabled).toBe(false);
-    // CONFIRM PHASE was removed — launches + skips auto-confirm when the
-    // last ship is acknowledged.
-    expect(confirmBtn.hasAttribute('hidden')).toBe(true);
 
     view.update(
       buildInput({
@@ -234,7 +226,6 @@ describe('HUDChromeView', () => {
     );
 
     expect(nextBtn.hasAttribute('hidden')).toBe(true);
-    expect(confirmBtn.hasAttribute('hidden')).toBe(true);
   });
 
   it('updates HUD chrome helpers and applies movement presentation overrides', async () => {
@@ -301,7 +292,7 @@ describe('HUDChromeView', () => {
     expect(attackBtn.hasAttribute('hidden')).toBe(false);
     expect(attackBtn.style.display).toBe('inline-flex');
 
-    view.showFireButton(true, 3);
+    view.showFireButton(true);
     const fireBtn = document.getElementById('fireBtn') as HTMLElement;
     expect(fireBtn.textContent).toBe('FINISH COMBAT');
     expect(fireBtn.style.display).toBe('inline-flex');

@@ -1,6 +1,6 @@
 import { SHIP_STATS } from '../../shared/constants';
 import type { MovementResult } from '../../shared/engine/game-engine';
-import type { HexCoord } from '../../shared/hex';
+import { type HexCoord, hexKey } from '../../shared/hex';
 import type {
   CombatResult,
   GameState,
@@ -23,10 +23,87 @@ import {
   playTrajectory,
   playVictory,
 } from '../audio';
-import { deriveLandingLogEntries } from './landings';
 import type { ClientState } from './phase';
 import { getGameOverStats } from './selection';
 import type { GameOverStats } from './types';
+
+export interface LandingLogEntry {
+  destination: HexCoord;
+  shipName: string;
+  bodyName: string;
+  reasonText: string;
+  reasonClass: 'log-info' | 'log-env';
+}
+
+const resupplyLine = (shipName: string): string =>
+  `  ${shipName} resupplied: fuel + cargo restored`;
+
+const noResupplyLine = (reason: string): string => `  No resupply — ${reason}`;
+
+export const deriveLandingLogEntries = (
+  state: GameState | null,
+  movements: ShipMovement[],
+  map: SolarSystemMap | null,
+): LandingLogEntry[] => {
+  if (!state) {
+    return [];
+  }
+  return movements
+    .filter(
+      (
+        movement,
+      ): movement is typeof movement & {
+        outcome: 'landing';
+        landedAt: string;
+      } => movement.outcome === 'landing',
+    )
+    .map((movement) => {
+      const ship = state.ships.find(
+        (candidate) => candidate.id === movement.shipId,
+      );
+
+      if (!ship) return null;
+      const shipName = SHIP_STATS[ship.type]?.name ?? ship.type;
+      const player = state.players[ship.owner];
+      const destKey = hexKey(movement.to);
+      const ownsBase = player?.bases.includes(destKey) ?? false;
+
+      if (ownsBase) {
+        return {
+          destination: movement.to,
+          shipName,
+          bodyName: movement.landedAt,
+          reasonText: resupplyLine(shipName),
+          reasonClass: 'log-info' as const,
+        };
+      }
+
+      const hex = map?.hexes.get(destKey);
+      const isDestroyed = state.destroyedBases.includes(destKey);
+      let reason: string;
+      if (hex?.base && !isDestroyed) {
+        const enemyOwns = state.players.some(
+          (p, idx) => idx !== ship.owner && p.bases.includes(destKey),
+        );
+        reason = enemyOwns
+          ? 'enemy-controlled base'
+          : 'neutral base (not yours)';
+      } else if (hex?.base && isDestroyed) {
+        reason = 'base destroyed';
+      } else {
+        reason = 'no base on this body';
+      }
+
+      return {
+        destination: movement.to,
+        shipName,
+        bodyName: movement.landedAt,
+        reasonText: noResupplyLine(reason),
+        reasonClass: 'log-env' as const,
+      };
+    })
+    .filter((entry): entry is LandingLogEntry => entry !== null);
+};
 
 export interface PresentationDeps {
   applyGameState: (state: GameState) => void;

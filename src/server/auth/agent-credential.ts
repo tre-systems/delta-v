@@ -1,3 +1,5 @@
+import { sha256Hex, toBase64Url } from '../crypto';
+
 const AGENT_SECRET_PREFIX = 'dv-agent-';
 const AGENT_SECRET_BYTES = 32;
 
@@ -17,15 +19,6 @@ export type AgentCredentialAuthorization =
       reason: 'credential_required' | 'legacy_upgrade_required';
     };
 
-const toBase64Url = (bytes: Uint8Array): string => {
-  let binary = '';
-  for (const byte of bytes) binary += String.fromCharCode(byte);
-  return btoa(binary)
-    .replace(/\+/g, '-')
-    .replace(/\//g, '_')
-    .replace(/=+$/, '');
-};
-
 export const generateAgentSecret = (): string => {
   const bytes = new Uint8Array(AGENT_SECRET_BYTES);
   crypto.getRandomValues(bytes);
@@ -36,15 +29,8 @@ export const isValidAgentSecret = (value: unknown): value is string =>
   typeof value === 'string' &&
   new RegExp(`^${AGENT_SECRET_PREFIX}[A-Za-z0-9_-]{43}$`).test(value);
 
-export const hashAgentSecret = async (secret: string): Promise<string> => {
-  const digest = await crypto.subtle.digest(
-    'SHA-256',
-    new TextEncoder().encode(secret),
-  );
-  return [...new Uint8Array(digest)]
-    .map((byte) => byte.toString(16).padStart(2, '0'))
-    .join('');
-};
+export const hashAgentSecret = (secret: string): Promise<string> =>
+  sha256Hex(secret);
 
 const selectCredential = (
   db: D1Database,
